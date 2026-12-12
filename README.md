@@ -138,14 +138,15 @@ node tests/policy_test.mjs        # 46 checks: wake decisions, dedupe, listen wi
                                   # rate limits and cooldowns, webhook signature forms
 node tests/relay_test.mjs         # 47 checks: guards, wake policy, dedupe, self-echo, /listen, pairing
                                   # codes, chunk splitting, usage counters — all offline
-python tests/bili_offline_test.py # 129 checks: WBI signing, risk-control classification, cookie safety
 python tests/bundle_check.py dsh-onebot-bridge
 
 node tests/relay_handshake.mjs    # manual: a real signed event into a running relay
 node tests/relay_test.mjs --real  # manual: one round trip against the configured model endpoint
 ```
 
-Every suite above runs offline: a mock gateway and a scripted model server, so CI needs no GPU, no QQ
+Every suite above runs offline. The Bilibili toolkit and its 129 offline tests now live in a separate
+repository, [bilibili-toolkit](https://github.com/foxsave1015/bilibili-toolkit); this repo has no dependency on it
+and neither has a shared file with the other.: a mock gateway and a scripted model server, so CI needs no GPU, no QQ
 account and no model endpoint. `relay_test.mjs --real` prints the measured latency when you do have one.
 
 ## Security model

@@ -146,12 +146,6 @@ jobs:
           print(f'ast.parse: {len(files)} files ok')
           PY
 
-      - name: Bilibili offline test suite (no network)
-        shell: bash
-        run: python tests/bili_offline_test.py
-        # 129 tests, 0.2 s. Note the explicit path: unittest discover defaults to test*.py and would match
-        # nothing here, since these files are named *_test.py.
-
       - name: Build the release packages (assertions inside the script)
         shell: bash
         run: node scripts/build-release.mjs
