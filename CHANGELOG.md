@@ -4,6 +4,34 @@ All notable changes to this repository. Dates are ISO 8601. The bridge follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and semantic versioning; the relay is versioned
 alongside it because the two share one test suite.
 
+## [1.4.0] - 2026-12-12
+
+### Added
+- **Long-term memory is wired into the relay.** `memory.enabled` recalls facts for the current chat and
+  injects them as a labelled system block before the model call, notes which entries were used (so retention
+  ranks by usefulness), and writes the inbound text back after a successful answer. Off by default: it
+  persists chat text to disk, which is the operator's decision.
+- **The scheduler is wired into the relay.** `schedule.enabled` starts a tick timer whose sends go through the
+  active adapter, gated by `allowFrom` and by `capabilities.proactive`. The scheduler refuses an unlisted
+  destination at creation, which is stricter than skipping it at send time.
+- A `--watch` line for each proactive send, so a message the user never asked for is visible on the console.
+- Graceful shutdown: SIGINT/SIGTERM stop the tick timer and close the server.
+- Relay tests for both integrations: recall reaches the prompt, another chat's memory does not leak into it,
+  the inbound text is stored, an interval task delivers to the right chat, an unlisted chat is rejected, and a
+  broken store or a bad time zone disables the feature instead of preventing start-up.
+
+### Fixed
+- `memory` and `schedule` had 289 checks of their own and **no call site anywhere in the repository**: they
+  were unreachable code that the feature table nonetheless implied was active. The table now states the truth
+  and the code is wired.
+- A latency assertion (`lastLatencyMs > 0`) was flaky by construction: an instant mock provider can answer
+  inside the same millisecond. It passed when the suite ran directly and failed when spawned. The suite now
+  makes the provider deliberately slow (120 ms) and asserts the measurement, verified over six direct and four
+  spawned runs.
+- Documented suite totals were wrong in three files (945/964/1021 against a measured 980) and the Chinese
+  README still described the project's first-day totals. `scripts/count-checks.mjs` now re-runs everything and
+  fails the build when a document overstates coverage.
+
 ## [1.3.0] - 2026-12-12
 
 ### Added

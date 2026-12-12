@@ -247,10 +247,18 @@ const codeMeta = [...relay.state.codes.values()].find(entry => entry.code === co
 check('the audit trail records who spent the code', codeMeta?.usedBy === 'private:777', JSON.stringify(codeMeta))
 
 console.log('\n14) usage accounting and self discovery')
+// Make the provider measurably slow before asserting on timing. `lastLatencyMs > 0` against an instant mock
+// was a coin flip: the answer can land inside the same millisecond, and this very assertion passed when the
+// suite ran directly but failed when it was spawned. Assert against a delay, not against the clock's luck.
+const slowBefore = sent.length
+replies = [{ delay: 120, text: '慢答' }]
+await report(event('慢一点', { message_id: 55001 }))
+await settle(slowBefore + 1)
 const usage = relay.stats().usage
 check('calls counted', usage.calls > 0, JSON.stringify(usage))
 check('token totals tracked', usage.promptTokens >= 0 && usage.completionTokens > 0, JSON.stringify(usage))
-check('latency tracked', usage.lastLatencyMs > 0, JSON.stringify(usage))
+check('a slow provider is measured as slow', usage.lastLatencyMs >= 100, JSON.stringify(usage))
+check('latency aggregates stay finite and consistent', Number.isFinite(usage.totalLatencyMs) && usage.totalLatencyMs >= usage.lastLatencyMs, JSON.stringify(usage))
 const uin = await relay.discoverSelf()
 check('get_login_info discovered the self uin', uin === '800000', String(uin))
 
@@ -319,6 +327,85 @@ check('every owner command answered "owner only"', (ownerReplies.match(/owner on
 check('the allowlist did not gain the stranger', member.allowFrom.has('private:222') && !member.allowFrom.has('private:999999') && !member.allowFrom.has('999999'), JSON.stringify([...member.allowFrom]))
 check('the log level was not changed by a stranger', member.logger.level() === config.logLevel || member.logger.level() === 'info', member.logger.level())
 memberServer.close()
+
+console.log('\n20) memory and the scheduler are actually called by the relay')
+// These two modules had 289 checks of their own and zero call sites. This section is what proves they are
+// reachable from a real inbound turn, and that the wrong-chat memory leak is not possible by omission.
+const memRelay = relayModule.createRelay({
+  config: {
+    ...config,
+    allowFrom: ['private:888'],
+    personaDir: path.join(tmp, 'p-mem'),
+    memory: { enabled: true, dir: path.join(tmp, 'mem1'), recallLimit: 3, promptChars: 800 },
+    llm: { ...config.llm, baseURL: `http://127.0.0.1:${llm.address().port}/v1`, model: 'test-model', apiKey: '', apiKeyEnv: '', retries: 0, timeoutMs: 8000 },
+  },
+  token: TOKEN,
+  log: quiet,
+})
+const memServer = await new Promise(resolve => { const s = http.createServer(memRelay.handle); s.listen(0, '127.0.0.1', () => resolve(s)) })
+check('the relay exposes a memory instance when enabled', typeof memRelay.memory?.recall === 'function', JSON.stringify(memRelay.stats().memory))
+const stored = await memRelay.memory.remember({ text: '用户提到她的猫叫布丁', chatKey: 'private:888', source: 'test' })
+check('a fact is stored for this chat', stored.ok === true, JSON.stringify(stored))
+// A fact stored under another chat must never surface here: memory defaults to a global bucket otherwise.
+await memRelay.memory.remember({ text: '另一个会话的机密编号 4242', chatKey: 'private:777', source: 'test' })
+const memCallsBefore = llmCalls.length
+const memBody = JSON.stringify({ post_type: 'message', message_type: 'private', user_id: 888, message_id: 90001, message: [{ type: 'text', data: { text: '我猫叫什么' } }] })
+await fetch(`http://127.0.0.1:${memServer.address().port}/onebot`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-signature': sign(memBody) }, body: memBody })
+for (let i = 0; i < 40 && llmCalls.length === memCallsBefore; i += 1) await wait(50)
+const prompt = JSON.stringify(llmCalls.at(-1) ?? {})
+check('the remembered fact reached the model prompt', /布丁/.test(prompt), prompt.slice(0, 260))
+check('the prompt labels it as memory, not as the user speaking', /Things remembered/.test(prompt), prompt.slice(0, 200))
+check('another chat memory did not leak into this one', !/4242/.test(prompt), prompt.slice(0, 260))
+const turnAfter = await memRelay.memory.recall('猫叫', { chatKey: 'private:888', limit: 5 })
+check('the inbound user text was written back to memory', turnAfter.some(item => /我猫叫什么/.test(item.text)), JSON.stringify(turnAfter.map(item => item.text)))
+// A documented limitation of the lexical ranker, asserted rather than discovered by an operator: it indexes
+// CJK as 2-grams, so a single-character query matches nothing. Recall without a configured embedder is
+// keyword recall, and the test pins that boundary so a future change cannot quietly redefine it.
+const singleChar = await memRelay.memory.recall('猫', { chatKey: 'private:888', limit: 5 })
+check('single-character CJK queries find nothing (2-gram lexicon)', singleChar.length === 0, JSON.stringify(singleChar.map(item => item.text)))
+memServer.close()
+
+console.log('\n21) the scheduler sends through the adapter, gated by the allowlist')
+const schedRelay = relayModule.createRelay({
+  config: {
+    ...config,
+    allowFrom: ['private:999'],
+    personaDir: path.join(tmp, 'p-sched'),
+    schedule: { enabled: true, store: path.join(tmp, 'sched1'), tickMs: 1000, timeZone: 'Asia/Shanghai', limits: { perChatPerHour: 4, globalPerMinute: 2 } },
+    llm: { ...config.llm, baseURL: `http://127.0.0.1:${llm.address().port}/v1`, model: 'test-model', apiKey: '', apiKeyEnv: '', retries: 0, timeoutMs: 8000 },
+  },
+  token: TOKEN,
+  log: quiet,
+})
+check('the relay exposes a scheduler when enabled', typeof schedRelay.scheduler?.create === 'function', JSON.stringify(schedRelay.stats().schedule))
+const scheduledSendsBefore = sent.length
+schedRelay.scheduler.create({ chatKey: 'private:999', every: 5, id: 'water', text: '该喝水了' })
+// A fresh interval task is not due until one interval has passed; tick() takes the clock explicitly, which is
+// how the scheduler is tested without sleeping and how this assertion states the real contract.
+await schedRelay.scheduler.tick(Date.now() + 6 * 60_000)
+check('an interval task delivered one message via the adapter', sent.length > scheduledSendsBefore, `sent grew by ${sent.length - scheduledSendsBefore}`)
+check('the delivered text is the scheduled one', /该喝水了/.test(textsOf(sent.at(-1)?.message)), JSON.stringify(sent.at(-1)?.message))
+check('the send targeted the right chat, not the last inbound', String(sent.at(-1)?.group_id ?? '') === '' && String(sent.at(-1)?.user_id ?? '') === '999', JSON.stringify({ user: sent.at(-1)?.user_id, group: sent.at(-1)?.group_id }))
+
+// create() refuses an unlisted destination up front — stricter than silently skipping it at send time, and
+// the behaviour worth pinning: a task that cannot legally fire should not sit in the store looking armed.
+let unlistedError = ''
+try {
+  schedRelay.scheduler.create({ chatKey: 'private:1234', every: 5, id: 'ghost', text: '不该发出去' })
+} catch (error) {
+  unlistedError = error.message
+}
+check('a task for an unlisted chat is refused at creation time', /not allowed/.test(unlistedError), unlistedError)
+check('and nothing was queued for it', !schedRelay.scheduler.list().some(task => task.id === 'ghost'), JSON.stringify(schedRelay.scheduler.list().map(task => task.id)))
+const disabled = relayModule.createRelay({ config: { ...config, personaDir: path.join(tmp, 'p-off') }, token: TOKEN, log: quiet })
+check('memory and scheduler are off unless asked for', disabled.memory === null && disabled.scheduler === null, JSON.stringify([disabled.stats().memory, disabled.stats().schedule]))
+check('a broken schedule store degrades instead of killing the relay', (() => {
+  try {
+    const broken = relayModule.createRelay({ config: { ...config, personaDir: path.join(tmp, 'p-broken'), schedule: { enabled: true, store: '', timeZone: 'Not/AZone' } }, token: TOKEN, log: quiet })
+    return broken.scheduler === null
+  } catch { return false }
+})())
+schedRelay.scheduler.stop?.()
 
 server.close(); gateway.close(); llm.close()
 
