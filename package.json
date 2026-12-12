@@ -29,7 +29,8 @@
     "relay": "node qq-bot/qq_relay.mjs",
     "release": "node scripts/build-release.mjs",
     "probe:gateway": "node scripts/probe-gateway-actions.mjs",
-    "check:bundle": "python tests/bundle_check.py dsh-onebot-bridge"
+    "check:bundle": "python tests/bundle_check.py dsh-onebot-bridge",
+    "test:counts": "node scripts/count-checks.mjs"
   },
   "workspaces": [
     "dsh-onebot-bridge",

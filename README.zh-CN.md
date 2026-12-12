@@ -18,14 +18,14 @@ QQ 账号  <->  任意 OneBot 11 网关  <->  qq-bot/qq_relay.mjs  <->  任意 O
 
 | 部件 | 状态 |
 |---|---|
-| `qq-bot/qq_relay.mjs` — 不依赖 Harness 的 relay | 可用；离线测试 **24 项全过**（脚本化模型服务 + 模拟网关），真实本地模型实测往返约 0.5 s |
+| `qq-bot/qq_relay.mjs` — 不依赖 Harness 的 relay | 可用；本仓库 13 个套件共 **964 项离线检查**（脚本化模型服务 + 模拟网关），另有变异测试与断言强度审计，真实本地模型实测往返约 0.5 s |
 | `dsh-onebot-bridge/` — Harness 插件 | 可用；`.bridge-test/harness.mjs` **44 项全过**，路由在运行中的 Harness 上确认过 |
 | 网关接线（LuckyLilliaBot v9.0.13） | 已安装并配置；事件签名是对照网关自己的源码验证的 |
 | **真实 QQ 账号的端到端** | **未打通**：任何受支持网关登录个人 QQ 都需要签名服务的 Auth Token，那是我们无法从本机获取的外部账号 |
 
 最后一行就是剩下的全部距离。到那之前的每一步都执行过、量过。
 
-（表里的 24 / 44 是 2026-12-12 在本机跑出来的当前数字；`README.md` 里写的 14 / 43 是较早一次运行的结果。）
+（这些数字由 `npm run test:counts` 实测后写入：该脚本重跑全部套件,任何文档中的数字与实测不符就让构建失败。中文文档此前停在项目最初几天的 24 项,正是这种漂移的实例。）
 
 ## 我能用它做什么 / 不能做什么
 
@@ -145,7 +145,7 @@ node scripts/set-ob11-token.mjs
 
 ```sh
 node .bridge-test/harness.mjs    # 44 项：两种鉴权、体积上限、白名单、按会话分桶、忙队列、回复形状、截断、data.text 段
-node tests/relay_test.mjs        # 24 项：同样的护栏，外加脚本化模型服务下的完整往返与重试策略
+node tests/relay_test.mjs        # 63 项：同样的护栏，外加脚本化模型服务下的完整往返与重试策略
 node tests/relay_test.mjs --real # 额外对配置的 real model 做一次真实中文往返（需要能连上的端点）
 node tests/relay_handshake.mjs   # 向正在运行的 relay 投递一个真实签名的 OneBot 11 事件
 python tests/bundle_check.py dsh-onebot-bridge
