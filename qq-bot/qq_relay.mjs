@@ -23,6 +23,8 @@ import { createWatch, describeParts } from './core/watch.mjs'
 import { createLogger, attempt } from './core/log.mjs'
 import { assertAdapter, fitToCapabilities } from './core/bus.mjs'
 import { createOneBotAdapter } from './adapters/onebot11.mjs'
+import { createSatoriAdapter } from './adapters/satori.mjs'
+import { createTelegramAdapter } from './adapters/telegram.mjs'
 import { compose, loadPersonas } from './core/personas.mjs'
 import { createRouter } from './core/routes.mjs'
 import { createMemory } from './core/memory.mjs'
@@ -33,7 +35,7 @@ import { createSpeech, resolveSpeechConfig } from './core/speech.mjs'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const DSH_HOME = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
 
-const DEFAULTS = {
+export const DEFAULTS = {
   platform: 'onebot11',
   listenHost: '127.0.0.1',
   listenPort: 3200,
@@ -166,15 +168,46 @@ export function segmentsToParts (segments) {
  * ignores every sender, media is restricted to the configured roots, and unmentioned group chatter is
  * recorded rather than answered.
  */
-export function createRelay ({ config = loadConfig(), token = readToken(config), log, adapter, watchSink } = {}) {
-  const logger = log instanceof Object && typeof log.level === 'function' ? log : createLogger({ level: config.logLevel, sink: log ?? console })
-
-  const activeAdapter = assertAdapter(adapter ?? createOneBotAdapter({
+/**
+ * Platform name to adapter factory. Before this existed, `platform` in the config was read by nothing: the
+ * relay always built a OneBot 11 adapter unless a caller passed one, so `"platform": "satori"` silently kept
+ * talking OneBot. An unknown name is now a start-up error that lists the valid ones.
+ */
+export const ADAPTER_FACTORIES = {
+  onebot11: (config, token, logger) => createOneBotAdapter({
     onebotUrl: config.onebotUrl,
     token,
     selfUin: config.selfUin,
     log: logger,
-  }))
+  }),
+  satori: (config, token, logger) => createSatoriAdapter({
+    baseUrl: config.satori?.baseUrl ?? 'http://127.0.0.1:5600',
+    token: config.satori?.token || token,
+    tokenEnv: config.satori?.tokenEnv ?? 'SATORI_TOKEN',
+    platform: config.satori?.platform ?? 'qq',
+    selfId: config.satori?.selfId ?? config.selfUin ?? '',
+    log: logger,
+  }),
+  telegram: (config, token, logger) => createTelegramAdapter({
+    apiBase: config.telegram?.apiBase,
+    botToken: config.telegram?.botToken ?? '',
+    botTokenEnv: config.telegram?.botTokenEnv ?? 'TELEGRAM_BOT_TOKEN',
+    webhookSecret: config.telegram?.webhookSecret ?? token,
+    webhookSecretEnv: config.telegram?.webhookSecretEnv ?? 'TELEGRAM_WEBHOOK_SECRET',
+    selfId: config.telegram?.selfId ?? '',
+    log: logger,
+  }),
+}
+
+export function createRelay ({ config = loadConfig(), token = readToken(config), log, adapter, watchSink } = {}) {
+  const logger = log instanceof Object && typeof log.level === 'function' ? log : createLogger({ level: config.logLevel, sink: log ?? console })
+
+  const platform = String(config.platform || 'onebot11')
+  const factory = ADAPTER_FACTORIES[platform]
+  if (!adapter && !factory) {
+    throw new Error(`relay: unknown platform "${platform}" (choose one of: ${Object.keys(ADAPTER_FACTORIES).join(', ')})`)
+  }
+  const activeAdapter = assertAdapter(adapter ?? factory(config, token, logger))
 
   const allowFrom = new Set((config.allowFrom || []).map(String))
   const ownerIds = new Set((config.ownerIds || []).map(String))
@@ -547,29 +580,42 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
     }
     if (overflow) return reply(400, { error: 'body over the size cap' })
     const raw = Buffer.concat(chunks)
-    if (!activeAdapter.verifyWebhook?.(raw, req.headers)) return reply(401, { error: 'bad token' })
+    if (!activeAdapter.verifyWebhook) {
+      // 501, not 401: the operator configured a pushing transport, so there is no signed webhook to accept.
+      // Reporting "bad token" here sends people hunting for a token mismatch that does not exist.
+      return reply(501, { error: `${activeAdapter.name} delivers events over its own stream; this route is not an inbound transport` })
+    }
+    if (!activeAdapter.verifyWebhook(raw, req.headers)) return reply(401, { error: 'bad token' })
 
     let event
     try { event = JSON.parse(raw.toString('utf8')) } catch { return reply(400, { error: 'expected a JSON body' }) }
     if (!event || typeof event !== 'object') return reply(400, { error: 'expected a JSON object' })
     reply(200, {})
 
+    // Everything past the HTTP concerns lives in route(), because a WebSocket or long-poll inbound has no
+    // req/res at all. Duplicating the pipeline would give each platform its own wake policy, limiter and
+    // allowlist - and those would drift apart within a month.
+    return route(event)
+  }
+
+  /** One platform event in, one decision out. Safe to call from any transport. */
+  async function route (event) {
     const inbound = activeAdapter.parse(event, { selfUin: wakeGate.selfUin() })
-    if (!inbound) return
+    if (!inbound) return null
     const chatKey = activeAdapter.name === 'onebot11'
       ? `${inbound.chat.kind}:${inbound.chat.id}`
       : `${inbound.platform}:${inbound.chat.kind}:${inbound.chat.id}`
     // One key everywhere: history files, allowlist, wake buffer and rate buckets must agree, otherwise
     // the same chat silently gets two identities.
     inbound.chatKey = chatKey
-    if (!inbound.text) return
+    if (!inbound.text) return null
     watch.inbound({ chat: chatKey, from: inbound.sender.id, msg: inbound.id, chars: inbound.text.length, at: inbound.atMe ? 1 : 0, media: (inbound.segments ?? []).filter(s => s?.type && s.type !== 'text').length })
 
     const matched = registry.match(inbound.text)
     if (!allowFrom.has(chatKey) && !(matched?.entry && matched.entry.permission === 'anyone')) {
       logger.info(`relay: ignored message from ${chatKey} (not in allowFrom)`)
       watch.ignored({ chat: chatKey, reason: 'not-allowlisted' })
-      return
+      return null
     }
     if (matched) {
       watch.command({ chat: chatKey, command: matched.name ?? '' })
@@ -577,7 +623,7 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
         const result = await commands.run(inbound, chatKey)
         if (result?.reply) await outbound(inbound, [{ type: 'text', data: { text: result.reply } }])
       }).catch(error => logger.error(`relay: ${error.message}`))
-      return
+      return inbound
     }
 
     const decision = wakeGate.decide(inbound, { text: inbound.text, senderKey: chatKey })
@@ -587,13 +633,13 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
         logger.info(`relay: ${chatKey} not woken (${decision.reason}), recorded instead`)
         watch.notWoken({ chat: chatKey, reason: decision.reason, buffered: wakeGate.buffered(chatKey).length })
       }
-      return
+      return null
     }
     const allowance = limiter.check(chatKey)
     if (!allowance.allowed) {
       state.usage.limited += 1
       logger.warn(`relay: rate limited ${chatKey} (${allowance.reason}, retry in ${Math.round((allowance.retryAfterMs ?? 0) / 1000)}s)`)
-      return
+      return null
     }
 
     if (busy.has(chatKey)) logger.info(`relay: ${chatKey} still busy, this message waits its turn`)
@@ -604,10 +650,55 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
     }
     if (debounceMs > 0) debouncer.add(chatKey, inbound, batch => { busy.delete(chatKey); dispatch(batch) })
     else { busy.delete(chatKey); dispatch([inbound]) }
+    return inbound
+  }
+
+  /**
+   * Drive an inbound stream from an adapter that pushes or polls (Satori over WebSocket, Telegram over
+   * getUpdates). Adapters without such a method return null: an HTTP webhook platform needs no driver.
+   */
+  function startStream (options = {}) {
+    const onEvent = event => { route(event).catch(error => logger.error(`relay: ${error.message}`)) }
+    if (activeAdapter.subscribe) {
+      // a pushing transport: the adapter owns reconnection and hands back a controller
+      const controller = activeAdapter.subscribe(onEvent, options)
+      logger.info(`relay: inbound stream opened for platform ${activeAdapter.name}`)
+      return controller
+    }
+    if (activeAdapter.poll) {
+      // a pulling transport whose poll() is a single round, not a loop with a stop(): the relay owns the
+      // interval. Errors back off instead of spinning, and one bad update must not stop the loop.
+      const intervalMs = Math.max(250, Number(options.intervalMs ?? 1000))
+      let stopped = false
+      let failures = 0
+      const timer = setInterval(async () => {
+        if (stopped) return
+        try {
+          await activeAdapter.poll({ onUpdate: onEvent, timeout: options.timeoutSec ?? 0, allowedUpdates: options.allowedUpdates })
+          failures = 0
+        } catch (error) {
+          failures += 1
+          const wait = Math.min(30_000, intervalMs * 2 ** failures)
+          logger.warn(`relay: ${activeAdapter.name} poll failed (${error.message}); retrying in ${wait} ms`)
+          timer.interval = wait
+        }
+      }, intervalMs)
+      timer.unref?.()
+      logger.info(`relay: inbound polling started for platform ${activeAdapter.name} (every ${intervalMs} ms)`)
+      return {
+        stop () {
+          stopped = true
+          clearInterval(timer)
+        },
+      }
+    }
+    return null
   }
 
   return {
     handle,
+    ingest: route,
+    startStream,
     config,
     logger,
     adapter: activeAdapter,
@@ -655,6 +746,14 @@ export function startServer (relay, log = console) {
     // Report the model name before any traffic: a wrong id is the cheapest mistake to make and the hardest
     // to notice, because a fabrication looks exactly like an answer.
     relay.probeModel().then(model => { if (model.verified === 'listed') log.log(`relay: model listed by the endpoint (${model.offered} offered)`) }).catch(() => {})
+    // A pushing transport (Satori WebSocket, Telegram long poll) has no webhook to receive: the HTTP route
+    // answers 501 in that case rather than 401, so "wrong token" is never shown for "this transport has no
+    // HTTP inbound at all".
+    if (!relay.adapter.verifyWebhook) {
+      log.log(`relay: platform ${relay.stats().platform} has no HTTP inbound; the event stream drives the pipeline`)
+    }
+    const stream = relay.startStream()
+    relay.stream = stream
     resolve(server)
   }))
 }
@@ -684,6 +783,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToP
   }
   const shutdown = () => {
     if (ticker) clearInterval(ticker)
+    relay.stream?.stop?.()
     relay.scheduler?.stop?.()
     server.close()
   }

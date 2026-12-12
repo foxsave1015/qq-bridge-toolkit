@@ -4,6 +4,56 @@ All notable changes to this repository. Dates are ISO 8601. The bridge follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and semantic versioning; the relay is versioned
 alongside it because the two share one test suite.
 
+## [1.7.0] - 2026-12-13
+
+### Fixed
+- **`scripts/mutation-test.mjs` was line-ending dependent.** Two mutant patterns contained a newline; on
+  Windows the working tree is CRLF (`core.autocrlf=true`) and on CI it is LF, so the same commit measured
+  35 mutants locally and 37 on CI, and the documented-totals step failed on CI while passing here. Matching is
+  now EOL-agnostic and the file's original ending is preserved on write; the counts were confirmed identical
+  from an independent LF clone.
+- **One relay assertion depended on the Node version.** It called `startStream()` on a Satori adapter that
+  took `globalThis.WebSocket`, which Node 20 does not provide. The throw cancelled the 15 assertions that
+  followed it, so Node 20 measured 1019 checks for this commit while 22/24 measured 1034. The WebSocket is now
+  injected as a fake, which also lets the test prove something it previously did not: a frame pushed over the
+  socket reaches the model pipeline. Counts are identical with and without a global `WebSocket`.
+- **CI step order.** The documented-totals step ran before the relay suite, so a broken suite surfaced as a
+  mismatched number three steps later instead of as the suite failing. It now runs last.
+
+
+
+### Added
+- **`config.platform` now selects the adapter.** Until this it was read by nothing: the relay always built a
+  OneBot 11 adapter unless a caller injected one, so `platform: satori` in the config silently kept speaking
+  OneBot.
+  Valid names are `onebot11`, `satori`, `telegram`; anything else is a start-up error that lists them.
+- **Inbound transports other than HTTP work.** The pipeline behind the webhook was extracted into
+  `route(event)`, exposed as `relay.ingest(event)`, and `startStream()` drives adapters that push
+  (Satori WebSocket) or poll once per call (Telegram `getUpdates`, looped with backoff and a `stop()`).
+  One pipeline, so wake policy, allowlist, limiter and debouncer cannot differ per platform.
+- A webhook POST against a pushing transport answers **501 with an explanation** instead of 401 "bad token":
+  the old answer sent people hunting for a token mismatch that did not exist.
+- **`relay.config.example.json` is complete and pinned by a test.** It had drifted to about a third of the
+  real option surface: platform, memory, schedule, vision, speech, watch, modelProbe, rateLimit and the wake
+  knobs were all absent, so an operator reading the only shipped sample could not discover those features.
+  A new check asserts both directions: no example key the code ignores, and no non-path option missing from
+  the sample.
+
+### Fixed
+- The Telegram adapter factory used parameter names that do not exist (`tokenEnv` instead of `botTokenEnv`),
+  which would have produced an adapter with no credentials. Caught by reading the adapter's real signature
+  instead of writing the factory from memory.
+- A test asserted that `mediaRoots` should be absent from the sample config. It is present as an empty array
+  on purpose - empty means "no media allowed" - so the assertion was wrong and has been replaced with one
+  that states the actual intent.
+
+### Tests
+- 1034 checks across 13 suites (was 1005); `tests/relay_test.mjs` alone is now 133.
+- Five mutants for the new transport code — pipeline not fed from HTTP, subscribe branch dead, poll branch
+  dead, platform key ignored, 501 downgraded to 401 — all killed. Mutation kill rate 97% (34 of
+  35); the single survivor remains the equivalent mutant in the Telegram secret guard, named in
+  `docs/quality.md`.
+
 ## [1.6.0] - 2026-12-13
 
 ### Added

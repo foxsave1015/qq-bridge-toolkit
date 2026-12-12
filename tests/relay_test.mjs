@@ -6,7 +6,7 @@
 //   node tests/relay_test.mjs --real     # additionally do one round trip against the configured model
 import http from 'node:http'
 import { createHmac } from 'node:crypto'
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync, readFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -598,6 +598,244 @@ console.log('\n23) vision and ASR are on the reply path (they used to be unreach
   check('vision and speech stay off unless asked for', offRelay.visionCfg === null && offRelay.speech === null, JSON.stringify([offRelay.stats().vision, offRelay.stats().speech]))
 
   mediaServer.close(); brokenServer.close(); visionSrv.close(); asrSrv.close()
+}
+
+console.log('\n24) platform selects the adapter, and a pushing transport feeds the same pipeline')
+{
+  // before this, `platform` in the config was read by nothing: the relay always built a OneBot adapter unless
+  // the caller injected one, so a Satori or Telegram config silently spoke OneBot
+  // a Satori-shaped mock: the OneBot mock deliberately 404s anything that is not /send_msg, so pointing both
+  // platforms at it would only prove the fixture is strict
+  const satoriCalls = []
+  const satoriSrv = http.createServer((req, res) => {
+    const chunks = []
+    req.on('data', c => chunks.push(c))
+    req.on('end', () => {
+      satoriCalls.push({ url: req.url, headers: req.headers, body: JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') })
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ result: { message_id: 's1' } }))
+    })
+  })
+  await new Promise(r => satoriSrv.listen(0, '127.0.0.1', r))
+
+  const satoriRelay = relayModule.createRelay({
+    config: {
+      ...config,
+      platform: 'satori',
+      allowFrom: ['satori:private:700'],
+      personaDir: path.join(tmp, 'p-satori'),
+      satori: { baseUrl: `http://127.0.0.1:${satoriSrv.address().port}`, token: TOKEN, selfId: '9001', platform: 'qq' },
+      llm: { ...config.llm, baseURL: `http://127.0.0.1:${llm.address().port}/v1`, model: 'test-model', apiKey: '', apiKeyEnv: '', retries: 0, timeoutMs: 8000 },
+    },
+    token: TOKEN,
+    log: quiet,
+  })
+  check('the configured platform is the adapter in use', satoriRelay.stats().platform === 'satori', satoriRelay.stats().platform)
+  const caps = satoriRelay.stats().capabilities
+  check('capabilities come from the selected adapter, not from OneBot', caps.proactive === true && caps.quote === false, JSON.stringify(caps))
+
+  const beforeSatori = llmCalls.length
+  const inbound = await satoriRelay.ingest({
+    type: 'message',
+    detail: { message_id: 'm1', channel_id: '700', user: { id: '700', name: 'friend' }, content: [{ type: 'text', data: { text: '你好呀' } }], platform: 'qq' },
+  })
+  for (let i = 0; i < 60 && llmCalls.length === beforeSatori; i += 1) await wait(50)
+  check('a pushed event reaches the model through the shared pipeline', llmCalls.length > beforeSatori, `calls ${beforeSatori} -> ${llmCalls.length}`)
+  check('its chatKey is namespaced by platform', inbound?.chatKey === 'satori:private:700', inbound?.chatKey)
+  for (let i = 0; i < 60 && satoriCalls.length === 0; i += 1) await wait(50)
+  check('the reply went out over the satori transport', satoriCalls.length > 0, `calls=${satoriCalls.length}`)
+  check('to POST /v1/message.create with the channel id', satoriCalls[0]?.url === '/v1/message.create' && String(satoriCalls[0]?.body?.channel_id) === '700', JSON.stringify(satoriCalls[0] ?? {}).slice(0, 200))
+  check('carrying the Satori-Platform and Satori-User-ID headers', satoriCalls[0]?.headers['satori-platform'] === 'qq' && satoriCalls[0]?.headers['satori-user-id'] === '9001', JSON.stringify(satoriCalls[0]?.headers ?? {}))
+  check('and the bearer token', String(satoriCalls[0]?.headers?.authorization ?? '').startsWith('Bearer '), String(satoriCalls[0]?.headers?.authorization))
+
+  // wake policy must still apply to a pushed transport: a group message with no mention is recorded, not answered
+  const beforeGroup = llmCalls.length
+  await satoriRelay.ingest({ type: 'message', detail: { message_id: 'm2', channel_id: '800', guild_id: '800', user: { id: '801', name: 'x' }, content: [{ type: 'text', data: { text: '闲聊不@' } }], platform: 'qq' } })
+  await wait(300)
+  check('an unallowlisted pushed chat is not answered', llmCalls.length === beforeGroup, `calls ${beforeGroup} -> ${llmCalls.length}`)
+
+  const satoriServer = await new Promise(resolve => { const s = http.createServer(satoriRelay.handle); s.listen(0, '127.0.0.1', () => resolve(s)) })
+  const webhookish = await fetch(`http://127.0.0.1:${satoriServer.address().port}/onebot`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+  check('a webhook POST against a pushing transport is 501, not a misleading 401', webhookish.status === 501, `status=${webhookish.status}`)
+  const why = await webhookish.json()
+  check('and the answer says why', String(why.error ?? '').includes('stream'), JSON.stringify(why))
+  satoriServer.close(); satoriSrv.close()
+
+  let message = ''
+  try {
+    relayModule.createRelay({ config: { ...config, platform: 'wechat', personaDir: path.join(tmp, 'p-bogus') }, token: TOKEN, log: quiet })
+  } catch (error) {
+    message = error.message
+  }
+  check('an unknown platform is a start-up error, not a silent OneBot fallback', /unknown platform "wechat"/.test(message), message)
+  check('and it lists the platforms that do exist', message.includes('onebot11') && message.includes('satori') && message.includes('telegram'), message)
+
+  check('startStream returns null for a webhook-only platform', relayModule.createRelay({ config: { ...config, personaDir: path.join(tmp, 'p-webhook') }, token: TOKEN, log: quiet }).startStream() === null)
+  {
+    // The WebSocket is injected rather than taken from the runtime. Two reasons: the previous version of this
+    // test called startStream() on a config-built Satori relay, which needs global WebSocket (Node 21+) and
+    // threw on Node 20 - silently cancelling every assertion after it, so the same commit measured 1019
+    // checks on one runner and 1034 on another. And the old version never proved that a frame arriving over
+    // the socket actually reached the pipeline.
+    const sockets = []
+    class FakeSocket {
+      constructor (url) {
+        this.url = url
+        this.listeners = {}
+        this.sent = []
+        this.readyState = 1
+        sockets.push(this)
+        setTimeout(() => this.emit('open'), 0)
+      }
+
+      addEventListener (name, handler) { (this.listeners[name] ??= []).push(handler) }
+      emit (name, payload) { for (const handler of this.listeners[name] ?? []) handler(payload) }
+      send (text) { this.sent.push(text) }
+      close () { this.readyState = 3; this.emit('close') }
+    }
+
+    const satoriModule = await import(pathToFileURL(path.join(HERE, '..', 'qq-bot', 'adapters', 'satori.mjs')).href)
+    const pushAdapter = satoriModule.createSatoriAdapter({
+      baseUrl: 'http://127.0.0.1:9',
+      token: TOKEN,
+      tokenEnv: '',
+      selfId: '9001',
+      platform: 'qq',
+      log: quiet,
+      webSocketFactory: FakeSocket,
+    })
+    const pushRelay = relayModule.createRelay({
+      config: {
+        ...config,
+        allowFrom: ['satori:private:710'],
+        personaDir: path.join(tmp, 'p-push'),
+        llm: { ...config.llm, baseURL: `http://127.0.0.1:${llm.address().port}/v1`, model: 'test-model', apiKey: '', apiKeyEnv: '', retries: 0, timeoutMs: 8000 },
+      },
+      token: TOKEN,
+      log: quiet,
+      adapter: pushAdapter,
+    })
+    const controller = pushRelay.startStream({ pingEveryMs: 60_000 })
+    check('a subscribing adapter gets a stoppable controller', controller && typeof controller.stop === 'function', JSON.stringify(typeof controller))
+    for (let i = 0; i < 40 && sockets.length === 0; i += 1) await wait(25)
+    check('startStream actually opened the event socket', sockets.length === 1, `sockets=${sockets.length}`)
+    check('the socket address is a ws:// URL derived from the base url', String(sockets[0]?.url ?? '').startsWith('ws://'), sockets[0]?.url)
+    // the fake fires 'open' on a macrotask, so wait for the identify frame instead of assuming it landed
+    for (let i = 0; i < 40 && (sockets[0]?.sent?.length ?? 0) === 0; i += 1) await wait(25)
+    check('the identify frame was sent on open', sockets[0]?.sent?.length >= 1, JSON.stringify(sockets[0]?.sent ?? []).slice(0, 120))
+
+    const beforeFrame = llmCalls.length
+    sockets[0].emit('message', { data: JSON.stringify({ op: 0, type: 'message', detail: { message_id: 'm9', channel_id: '710', user: { id: '710', name: 'push' }, content: [{ type: 'text', data: { text: '推过来的消息' } }], platform: 'qq' } }) })
+    for (let i = 0; i < 60 && llmCalls.length === beforeFrame; i += 1) await wait(50)
+    check('a frame over the socket reaches the model through the shared pipeline', llmCalls.length > beforeFrame, `calls ${beforeFrame} -> ${llmCalls.length}`)
+    check('and it is allowlisted under the platform-namespaced key', llmCalls.at(-1)?.messages?.some(m => /推过来的消息/.test(String(m.content ?? ''))) === true, JSON.stringify(llmCalls.at(-1)?.messages?.at(-1)))
+
+    controller.stop()
+    const socketsAfterStop = sockets.length
+    await wait(400)
+    check('stop() ends the stream without a reconnect', sockets.length === socketsAfterStop, `${socketsAfterStop} -> ${sockets.length}`)
+
+    // and the failure the Node-20 suite used to hit is itself behaviour worth pinning
+    const noFactory = satoriModule.createSatoriAdapter({ baseUrl: 'http://127.0.0.1:9', token: TOKEN, tokenEnv: '', log: quiet })
+    let factoryMessage = ''
+    try {
+      const previous = globalThis.WebSocket
+      delete globalThis.WebSocket
+      try { noFactory.subscribe(() => {}) } finally { if (previous) globalThis.WebSocket = previous }
+    } catch (error) {
+      factoryMessage = error.message
+    }
+    check('with no WebSocket available the adapter says what to pass, not just that it failed', /webSocketFactory/.test(factoryMessage), factoryMessage)
+  }
+}
+
+console.log('\n25) the poll driver loops a single-shot adapter and survives a failing round')
+{
+  let pollRounds = 0
+  const telegramSrv = http.createServer((req, res) => {
+    const chunks = []
+    req.on('data', c => chunks.push(c))
+    req.on('end', () => {
+      const path = new URL(req.url, 'http://x').pathname
+      if (path.endsWith('/getUpdates')) {
+        pollRounds += 1
+        const body = pollRounds === 1
+          ? { ok: true, result: [{ update_id: 1, message: { message_id: 42, chat: { id: 777, type: 'private' }, from: { id: 777, first_name: 't' }, text: ' telegram 进来的一条' } }] }
+          : { ok: true, result: [] }
+        res.writeHead(200, { 'content-type': 'application/json' })
+        return res.end(JSON.stringify(body))
+      }
+      if (path.endsWith('/sendMessage')) {
+        telegramSends.push(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+        res.writeHead(200, { 'content-type': 'application/json' })
+        return res.end(JSON.stringify({ ok: true, result: { message_id: 43 } }))
+      }
+      res.writeHead(404).end('{}')
+    })
+  })
+  await new Promise(r => telegramSrv.listen(0, '127.0.0.1', r))
+  const telegramSends = []
+
+  const tgRelay = relayModule.createRelay({
+    config: {
+      ...config,
+      platform: 'telegram',
+      allowFrom: ['telegram:private:777'],
+      personaDir: path.join(tmp, 'p-tg'),
+      telegram: { apiBase: `http://127.0.0.1:${telegramSrv.address().port}`, botToken: 'TESTTOKEN', webhookSecretEnv: '' },
+      llm: { ...config.llm, baseURL: `http://127.0.0.1:${llm.address().port}/v1`, model: 'test-model', apiKey: '', apiKeyEnv: '', retries: 0, timeoutMs: 8000 },
+    },
+    token: TOKEN,
+    log: quiet,
+  })
+  check('the telegram adapter is the one selected', tgRelay.stats().platform === 'telegram', tgRelay.stats().platform)
+  const beforeTg = llmCalls.length
+  const stream = tgRelay.startStream({ intervalMs: 250 })
+  check('a single-shot poll() still gets a driver with stop()', stream && typeof stream.stop === 'function', typeof stream)
+  for (let i = 0; i < 80 && llmCalls.length === beforeTg; i += 1) await wait(50)
+  check('a polled update reached the model', llmCalls.length > beforeTg, `calls ${beforeTg} -> ${llmCalls.length}`)
+  for (let i = 0; i < 60 && telegramSends.length === 0; i += 1) await wait(50)
+  check('the reply went back over the telegram transport', telegramSends.length > 0, `sends=${telegramSends.length}`)
+  check('chatKey is namespaced for telegram', String(telegramSends[0]?.chat_id ?? '') === '777', JSON.stringify(telegramSends[0]))
+  // wait for a second round rather than asserting on however many happened to occur: a fixed sleep here is
+  // the same race that already bit this suite in CI once
+  for (let i = 0; i < 60 && pollRounds < 2; i += 1) await wait(50)
+  check('the driver polled more than once', pollRounds >= 2, `rounds=${pollRounds}`)
+  stream.stop()
+  const afterStop = pollRounds
+  await wait(700)
+  check('stop() actually ends the loop', pollRounds === afterStop, `${afterStop} -> ${pollRounds}`)
+  telegramSrv.close()
+}
+
+console.log('\n26) the shipped example config cannot drift from the defaults')
+{
+  // Every option the relay understands except machine-relative paths must appear in
+  // relay.config.example.json: an option that is absent from the only sample an operator reads might as
+  // well not exist. The reverse direction is checked too, because an example key the code ignores is worse
+  // than a missing one - it looks like a setting that works.
+  const example = JSON.parse(readFileSync(path.join(HERE, '..', 'qq-bot', 'relay.config.example.json'), 'utf8'))
+  const defaults = relayModule.DEFAULTS
+  const PATH_KEYS = ['envFile', 'historyDir', 'mediaRoots', 'stickerDirs', 'personaDir']
+  const invented = Object.keys(example).filter(key => !(key in defaults))
+  const undocumented = Object.keys(defaults).filter(key => !(key in example) && !PATH_KEYS.includes(key))
+  check('no example key is unknown to the code', invented.length === 0, JSON.stringify(invented))
+  check('no option is missing from the example', undocumented.length === 0, JSON.stringify(undocumented))
+  const typeMismatch = Object.keys(example).filter(key => key in defaults
+    && (Array.isArray(example[key]) !== Array.isArray(defaults[key])
+      || (!Array.isArray(example[key]) && typeof example[key] !== typeof defaults[key])))
+  check('example value types match the defaults', typeMismatch.length === 0, JSON.stringify(typeMismatch))
+  // mediaRoots and stickerDirs are deliberately present but empty in the sample: an empty list means "no
+  // media allowed", which is the safe thing to ship. envFile, historyDir and personaDir stay absent because
+  // their defaults are paths under the install directory and a hardcoded absolute path in a sample breaks
+  // on the next machine.
+  const ABSENT_BY_DESIGN = ['envFile', 'historyDir', 'personaDir']
+  check('install-path keys are left to their defaults in the sample',
+    ABSENT_BY_DESIGN.every(key => !(key in example)), JSON.stringify(ABSENT_BY_DESIGN.filter(k => k in example)))
+  check('media roots are present but empty, i.e. opt-in', Array.isArray(example.mediaRoots) && example.mediaRoots.length === 0, JSON.stringify(example.mediaRoots))
+  check('platform names accepted by the config are the ones the factories know',
+    JSON.stringify(Object.keys(relayModule.ADTAPTER_FACTORIES ?? relayModule.ADAPTER_FACTORIES).sort()) === JSON.stringify(['onebot11', 'satori', 'telegram']),
+    JSON.stringify(Object.keys(relayModule.ADAPTER_FACTORIES)))
 }
 
 server.close(); gateway.close(); llm.close()

@@ -26,7 +26,7 @@ passed unconditionally, since removed).
 Semantic changes are applied to a scratch copy of the tree (guards removed, clamps dropped, comparisons
 flipped, off-by-one introduced), and each mutant must be caught by the relevant suite.
 
-Latest run: **32 mutants applied, 31 killed, 1 survived (97% kill rate), 0 patterns stale.**
+Latest run: **37 mutants applied, 36 killed, 1 survived (97% kill rate), 0 patterns stale.**
 
 The first measurement of this number was **38%**. The gap was real and it was damning:
 
@@ -51,6 +51,16 @@ A second lesson worth keeping on the record: an earlier assertion read
 was deleted, and it hid a second defect — the handler removed the code from the map, so the `usedBy` branch
 was unreachable dead code. Fixing the behaviour (keep the record until it expires, so an owner can see who
 admitted whom) made the mutant killable and the assertion exact.
+
+One more measurement bug of the same family, found by CI disagreeing with my laptop: two mutation patterns
+contained a newline, and on Windows the working tree is CRLF (`core.autocrlf=true`) while the repository and
+CI checkouts are LF. Those two patterns matched on CI and not locally, so the same commit reported 35 mutants
+here and 37 there, and the documented-totals step failed on CI while passing on my machine. The matcher now
+normalises line endings before comparing and restores the file's own ending when writing, and the counts were
+verified equal from an independent LF clone.
+
+The lesson generalises: a checker whose result depends on the checkout's line endings is not a checker, and a
+green local run is not evidence about CI.
 
 A mutation table is a test asset and drifts from the code it attacks: three of its patterns had silently
 gone stale, which inflates the kill rate by shrinking the denominator. The script now reports stale patterns

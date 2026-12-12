@@ -40,6 +40,11 @@ const MUTATIONS = [
   { group: 'memory', file: 'qq-bot/core/memory.mjs', find: 'return firstSensitive(text) !== null', replace: 'return false', note: 'secret-storage filter removed' },
   { group: 'telegram', file: 'qq-bot/adapters/telegram.mjs', find: 'if (!given) return false', replace: 'if (false) return false', note: 'missing webhook secret accepted' },
   { group: 'routes', file: 'qq-bot/core/routes.mjs', find: 'out.length < MAX_CANDIDATES', replace: 'true', note: 'candidate ceiling removed' },
+  { group: 'relay', file: 'qq-bot/qq_relay.mjs', find: '    if (!activeAdapter.verifyWebhook) {\n      // 501, not 401', replace: '    if (false) {\n      // 501, not 401', note: 'a pushing transport starts accepting a webhook it cannot authenticate' },
+  { group: 'relay', file: 'qq-bot/qq_relay.mjs', find: '    return route(event)\n  }', replace: '    return undefined\n  }', note: 'the HTTP path stops feeding the shared pipeline' },
+  { group: 'relay', file: 'qq-bot/qq_relay.mjs', find: '    if (activeAdapter.subscribe) {', replace: '    if (false) {', note: 'subscribing adapters never get a stream' },
+  { group: 'relay', file: 'qq-bot/qq_relay.mjs', find: '    if (activeAdapter.poll) {', replace: '    if (false) {', note: 'polling adapters get no driver loop' },
+  { group: 'relay', file: 'qq-bot/qq_relay.mjs', find: '  const factory = ADAPTER_FACTORIES[platform]', replace: '  const factory = ADAPTER_FACTORIES.onebot11', note: 'the platform config key is read then ignored' },
   { group: 'relay', file: 'qq-bot/qq_relay.mjs', find: 'if (ids.includes(target)) { state.model.verified = \'listed\'', replace: 'if (true) { state.model.verified = \'listed\'', note: 'the model catalogue stops mattering: any typo validates' },
   { group: 'relay', file: 'qq-bot/qq_relay.mjs', find: '      if (type === \'image\') {', replace: '      if (false) {', note: 'image segments are never captioned' },
   { group: 'relay', file: 'qq-bot/qq_relay.mjs', find: 'const userContent = [texts.length > 1 ? texts.join(\'\\n\') : texts[0], ...mediaNotes]', replace: 'const userContent = [texts.length > 1 ? texts.join(\'\\n\') : texts[0]]', note: 'media notes computed then dropped from the prompt' },
@@ -74,17 +79,24 @@ try {
   for (const mutation of MUTATIONS) {
     if (only && mutation.group !== only) continue
     const target = path.join(work, mutation.file)
-    const source = readFileSync(target, 'utf8')
+    const raw = readFileSync(target, 'utf8')
+    // Normalise before matching. On Windows the working tree is CRLF (core.autocrlf=true) while the
+    // repository and CI checkouts are LF, so a pattern containing a newline matched on CI and not locally:
+    // the same commit reported different mutant counts on different machines, which then failed the
+    // documented-totals check. Patterns are now EOL-agnostic and the file's own ending is preserved.
+    const crlf = raw.includes('\r\n')
+    const source = crlf ? raw.replace(/\r\n/g, '\n') : raw
     if (!source.includes(mutation.find)) {
       invalid += 1
       console.log(`  INVALID   ${mutation.group}: pattern no longer present — ${mutation.note}`)
       continue
     }
-    writeFileSync(target, source.replace(mutation.find, mutation.replace), 'utf8')
+    const mutated = source.replace(mutation.find, mutation.replace)
+    writeFileSync(target, crlf ? mutated.replace(/\n/g, '\r\n') : mutated, 'utf8')
     const suite = SUITES[mutation.group]
     const result = spawnSync(process.execPath, [path.join(work, suite)], { cwd: work, encoding: 'utf8', timeout: 120000 })
     const red = result.status !== 0
-    writeFileSync(target, source, 'utf8')
+    writeFileSync(target, raw, 'utf8')
     if (red) { killed += 1; console.log(`  killed    ${mutation.group.padEnd(9)} ${mutation.note}`) }
     else { survived += 1; survivors.push(mutation); console.log(`  SURVIVED  ${mutation.group.padEnd(9)} ${mutation.note}  <- behaviour not covered`) }
   }
