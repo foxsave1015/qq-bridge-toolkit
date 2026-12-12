@@ -121,6 +121,10 @@ jobs:
           # Both adapters run against injected transports. Neither has round-tripped to a real Bot API or
           # a real Satori server from this repository: treat the assertions as contract evidence only.
 
+      - name: Check that documented totals match measured totals
+        shell: bash
+        run: node scripts/count-checks.mjs
+        # A green badge plus a wrong number is worse than no badge: this step re-runs every suite and fails if any document overstates coverage.
       - name: Assertion-strength audit
         shell: bash
         run: node scripts/audit-assertions.mjs
