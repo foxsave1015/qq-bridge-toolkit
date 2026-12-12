@@ -70,6 +70,9 @@ const REQUIRED_FULL = [
 ]
 const REQUIRED_LITE = [
   'SETUP.md', 'setup.ps1', 'setup.sh', '.env.example', 'README.md', 'README.zh-CN.md', 'LICENSE', 'CHANGELOG.md',
+  // The packaged SETUP.md and README banner both point the user at the disclaimer. Shipping the pointer
+  // without the file is the exact defect this entry now prevents.
+  'DISCLAIMER.md', 'SUPPORT.md',
   'docs/qq-setup.md', 'docs/findings.md', 'docs/releases.md',
   'qq-bot/qq_relay.mjs', 'qq-bot/llm.mjs', 'qq-bot/outbound.mjs', 'qq-bot/relay.config.example.json',
   'scripts/install-llbot.ps1', 'scripts/qq-stack.ps1', 'scripts/set-ob11-token.mjs', 'scripts/probe-gateway-actions.mjs',
@@ -104,7 +107,10 @@ function liteFiles (files) {
     ((under(rel, 'qq-bot') && !under(rel, 'qq-bot/media') && !under(rel, 'qq-bot/stickers')) ||
       under(rel, 'scripts') ||
       under(rel, 'docs') ||
-      ['README.md', 'README.zh-CN.md', 'LICENSE', 'CHANGELOG.md'].includes(rel) ||
+      ['README.md', 'README.zh-CN.md', 'LICENSE', 'CHANGELOG.md',
+        // the packaged SETUP.md and README banner send the reader to DISCLAIMER.md, so the pointer and
+        // the file must travel together. REQUIRED_LITE and REQUIRED_EASY assert the file is inside.
+        'DISCLAIMER.md', 'SUPPORT.md'].includes(rel) ||
       GENERATED_NAMES.includes(rel)) &&
     rel !== 'qq-bot/qq_simulator.mjs' &&
     !maintainerOnly.includes(rel),
@@ -516,7 +522,7 @@ const EASY_SETUP_MD = [
   '- **语音转写、图片理解**:是能力接口,要你自备并配置服务,没配就等于不启用。',
 ].join('\n')
 
-const REQUIRED_EASY = ['SETUP.md', 'README.zh-CN.md', 'setup.ps1', 'setup.sh', '.env.example', 'qq-bot/qq_relay.mjs', 'scripts/install-llbot.ps1', 'docs/qq-setup.md']
+const REQUIRED_EASY = ['SETUP.md', 'README.zh-CN.md', 'DISCLAIMER.md', 'SUPPORT.md', 'setup.ps1', 'setup.sh', '.env.example', 'qq-bot/qq_relay.mjs', 'scripts/install-llbot.ps1', 'docs/qq-setup.md']
 
 /** Entries the lite package adds on top of the copied files. If the repository already carries one of these
  *  names, its copy wins and the generated text is skipped - two sources of truth for .env.example is how
