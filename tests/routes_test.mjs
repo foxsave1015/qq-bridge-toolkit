@@ -126,6 +126,17 @@ check('the configured key appears nowhere an operator would paste it', !pasteSaf
 check('hasKey is a boolean, so a route can be seen to be unusable without seeing the secret', typeof listed.find(item => item.name === 'cloud').hasKey === 'boolean')
 check('the router itself never prints', !/console\.(log|warn|error)\(/.test(source.replace(/log\.warn\?\./g, '')))
 
+console.log('\n8) a deep fallback chain is capped and deduplicated')
+const deep = {}
+const deepChain = ['p0', 'p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'p9']
+for (let i = 0; i < deepChain.length - 1; i += 1) deep[deepChain[i]] = { baseURL: `http://127.0.0.1:${8000 + i}/v1`, model: `m${i}`, fallback: [deepChain[i + 1]] }
+deep.p9 = { baseURL: 'http://127.0.0.1:8009/v1', model: 'm9' }
+const deepRouter = createRouter({ default: 'p0', profiles: deep }, { defaultLlm: { baseURL: 'http://x/v1', model: 'base' } })
+const deepList = deepRouter.candidates({ chatKey: 'private:1' }, [])
+check('the chain is walked but bounded', deepList.length > 1 && deepList.length <= 8, `len=${deepList.length}`)
+check('no profile repeats inside one candidate list', new Set(deepList.map(c => c.name)).size === deepList.length, JSON.stringify(deepList.map(c => c.name)))
+check('each candidate carries its own llm shape', deepList.every(c => c.llm && c.llm.model && c.llm.baseURL), JSON.stringify(deepList[0]))
+
 console.log(`\n${failures.length === 0 ? 'ALL CHECKS PASSED' : `${failures.length} CHECK(S) FAILED`}`)
 for (const failure of failures) console.log(' - ' + failure)
 process.exit(failures.length === 0 ? 0 : 1)

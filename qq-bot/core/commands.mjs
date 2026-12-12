@@ -113,7 +113,8 @@ export function registerBuiltins (registry, state, api) {
       if (!meta) return { reply: 'no such code (codes are one-time and expire in 10 minutes).' }
       if (Date.now() - meta.mintedAt > CODE_TTL_MS) { state.codes.delete(arg); return { reply: 'that code expired.' } }
       if (meta.usedBy) return { reply: 'that code was already used.' }
-      state.codes.delete(arg)
+      // The code is kept (until it expires) with the grant recorded, so an owner can see who let whom in.
+      // Deleting it here made the usedBy branch above unreachable dead code, which mutation testing caught.
       const granted = inbound.chat.kind === 'group' ? `group:${inbound.chat.id}` : `private:${inbound.sender.id}`
       state.allowFrom.add(granted)
       meta.usedBy = granted

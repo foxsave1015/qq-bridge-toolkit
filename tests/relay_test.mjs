@@ -240,7 +240,11 @@ await settle(sent.length + 1)
 check('stranger added by code', relay.allowFrom.has('private:777'), JSON.stringify([...relay.allowFrom]))
 await report({ post_type: 'message', message_type: 'private', user_id: 777, message_id: 4003, message: [{ type: 'text', data: { text: '/pair ' + code } }] })
 await settle(sent.length + 1)
-check('code cannot be reused', /already used|no such code/.test(textsOf(sent.at(-1)?.message)), textsOf(sent.at(-1)?.message))
+// Exact wording matters: an earlier version accepted /already used|no such code/, which stayed green even
+// when the single-use guard was deleted, because the code was removed from the map and hit the other branch.
+check('a used code cannot be spent again', /already used/.test(textsOf(sent.at(-1)?.message)), textsOf(sent.at(-1)?.message))
+const codeMeta = [...relay.state.codes.values()].find(entry => entry.code === code)
+check('the audit trail records who spent the code', codeMeta?.usedBy === 'private:777', JSON.stringify(codeMeta))
 
 console.log('\n14) usage accounting and self discovery')
 const usage = relay.stats().usage
