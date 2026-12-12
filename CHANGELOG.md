@@ -7,6 +7,22 @@ alongside it because the two share one test suite.
 ## [1.3.0] - 2026-12-12
 
 ### Added
+- **Platform adapter layer** (`qq-bot/core/bus.mjs`): one normalized `Inbound` shape plus a capability list
+  (`quote, mediaLocal, mediaUrl, editMessage, typingIndicator, proactive`) that is declared and enforced
+  rather than assumed; `assertAdapter` and `fitToCapabilities` stop an adapter claiming a feature the
+  gateway does not have. `qq-bot/adapters/onebot11.mjs` implements it, so the relay no longer knows what a
+  `group_id` is.
+- **Command registry** (`qq-bot/core/commands.mjs`): permissions (`anyone` / `allowlisted` / `owner`),
+  priorities, aliases, and per-command failure isolation — a throwing handler costs one turn and returns a
+  diagnostic reference instead of taking the pipeline down.
+- **Log levels and diagnostic references** (`qq-bot/core/log.mjs`): `/level`, `/logs`, and a short `ref`
+  attached to every failure, so "it said nothing" is greppable.
+- **Burst merging, dedupe, rate limits and cooldowns** (`qq-bot/policy.mjs`): a group burst becomes one model
+  call (never held past `debounceMaxMs`), replayed ids are dropped, repeated failures enter a bounded
+  cooldown. An unparseable `/listen` argument now falls back to the default instead of silently closing the
+  window.
+- `docs/privacy.md`: the four places data can leave, with socket measurements taken on this machine and the
+  commands to reproduce them.
 - More outbound segment types on the relay: `[voice: …]` (record), `[video: …]`, `[file: …]` with the
   standard OneBot 11 fields, subject to the same media-root whitelist.
 - Inbound media is no longer dropped: an image or voice message now enters the conversation as a plain

@@ -12,6 +12,8 @@ Everything here is local-first: the model endpoint, the transcripts, and the tok
 |---|---|
 | `qq-bot/qq_relay.mjs` — DSH-free relay | working; 47 offline checks pass against a scripted model server, plus a measured round trip on a local 125B engine (~0.5 s) |
 | rich replies (image / sticker / quote / mention / voice / video / file) | works; confined by a media-root whitelist, 36 parser checks |
+| platform adapter layer (OneBot 11 now, a second adapter to prove the seam) | works; `qq-bot/core/bus.mjs` defines the contract, `adapters/onebot11.mjs` implements it, capabilities are declared and enforced, not guessed |
+| wake policy, rate limits, burst merging | works; 46 checks in `tests/policy_test.mjs` — unaddressed group chatter costs nothing, a burst of three messages becomes one model call, repeated failures back off |
 | `dsh-onebot-bridge/` — Harness plugin | working, 44 checks pass; route confirmed live on a running Harness |
 | Gateway wiring to LuckyLilliaBot v9.0.13 | installed and configured, event signing verified against the gateway's own source |
 | **End-to-end with a real QQ account** | **blocked**: logging a personal QQ number into any supported gateway requires a signing-service Auth Token, which is an external account we cannot obtain from here |
@@ -124,6 +126,8 @@ LLOneBot send, with no Authorization header at all). Comparison is constant-time
 node .bridge-test/harness.mjs     # 44 checks: auth both ways, size cap, allowlist, session per chat,
                                   # busy queue, reply shape, truncation, data.text segments
 node tests/outbound_test.mjs      # 36 checks: segment parsing, media-root confinement, traversal, urls
+node tests/policy_test.mjs        # 46 checks: wake decisions, dedupe, listen windows, debouncing,
+                                  # rate limits and cooldowns, webhook signature forms
 node tests/relay_test.mjs         # 47 checks: guards, wake policy, dedupe, self-echo, /listen, pairing
                                   # codes, chunk splitting, usage counters — all offline
 python tests/bili_offline_test.py # 129 checks: WBI signing, risk-control classification, cookie safety
@@ -137,6 +141,10 @@ Every suite above runs offline: a mock gateway and a scripted model server, so C
 account and no model endpoint. `relay_test.mjs --real` prints the measured latency when you do have one.
 
 ## Security model
+
+See [docs/privacy.md](docs/privacy.md) for the data-flow table: a local model closes one disclosure path
+(inference), while QQ servers, the signing service, the model endpoint and any optional vision/speech/
+embedding provider are four others. `scripts`-level verification commands are in that file.
 
 Fail-closed on every axis, by default rather than by configuration:
 

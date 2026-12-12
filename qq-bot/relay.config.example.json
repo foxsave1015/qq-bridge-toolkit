@@ -10,7 +10,7 @@
   "historyMax": 20,
   "mediaRoots": [],
   "stickerDirs": [],
-  "allowImageUrls": true,
+  "allowImageUrls": false,
   "quoteReplies": "group",
   "capabilityNote": true,
   "preferPlainText": true,

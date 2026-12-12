@@ -1,8 +1,8 @@
-// QQ relay: OneBot 11 webhook in, one OpenAI-compatible chat call, rich message segments back out.
+// QQ relay: platform adapters in, one OpenAI-compatible chat call, rich segments back out.
 //
-// Deliberately independent of any agent framework: the system prompt is exactly what the config says, so
-// nothing from a coding assistant's prompt (tool guide, assistant identity) can leak into a chat reply,
-// and no inbound chat message can reach a shell on this machine.
+// Deliberately independent of any agent framework: the system prompt is exactly what the persona/config
+// says, so nothing from a coding assistant's prompt (tool guide, assistant identity) can leak into a chat
+// reply, and no inbound chat message can reach a shell on this machine.
 //
 //   node qq-bot/qq_relay.mjs              # start the listener
 //   node qq-bot/qq_relay.mjs --check      # resolved config with secrets masked, no network calls
@@ -10,21 +10,24 @@
 // Works against a local engine (llama.cpp, Ollama, vLLM, LM Studio) or a hosted one (DeepSeek, OpenAI,
 // any compatible provider). Only Node built-ins are used.
 import http from 'node:http'
-import { createHmac, timingSafeEqual } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chatCompletion, describeEndpoint, resolveApiKey } from './llm.mjs'
-import { formatCapabilityNote, loadStickers, parseRichReply, stickerNames, summarizeInbound } from './outbound.mjs'
-import { createWakeGate, discoverSelfUin } from './policy.mjs'
-import { HELP, createCommands } from './commands.mjs'
+import { formatCapabilityNote, loadStickers, parseRichReply, stickerNames } from './outbound.mjs'
 import { splitSegments } from './chunk.mjs'
+import { createWakeGate, createDebouncer, createRateLimiter } from './policy.mjs'
+import { createCommandRegistry, registerBuiltins } from './core/commands.mjs'
+import { createLogger, attempt } from './core/log.mjs'
+import { assertAdapter, fitToCapabilities } from './core/bus.mjs'
+import { createOneBotAdapter } from './adapters/onebot11.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const DSH_HOME = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
 
 const DEFAULTS = {
+  platform: 'onebot11',
   listenHost: '127.0.0.1',
   listenPort: 3200,
   inboundPath: '/onebot',
@@ -34,19 +37,24 @@ const DEFAULTS = {
   allowFrom: [],
   ownerIds: [],
   maxBodyBytes: 65536,
-  // Per outgoing message. Long answers are split across messages rather than truncated.
   maxReplyChars: 600,
   historyDir: path.join(HERE, 'sessions'),
   historyMax: 20,
   mediaRoots: [path.join(HERE, 'media')],
   stickerDirs: [path.join(HERE, 'stickers')],
-  allowImageUrls: true,
+  // Off by default: letting the model name an arbitrary URL makes the *gateway* fetch it, which is an
+  // outbound request (and an SSRF surface) that the user on QQ steered. Opt in deliberately.
+  allowImageUrls: false,
   quoteReplies: 'group',
   capabilityNote: true,
   preferPlainText: true,
   replyOnError: false,
-  // Wake policy, ported from the surrounding QQ bridges. Private chats always answer; groups need a
-  // mention unless a listen window is open or wakeProbability is raised on purpose.
+  logLevel: 'info',
+  // Burst merging is off by default: answering each message separately is the predictable behaviour.
+  // /debounce 1200 turns it on, which is what a group conversation usually wants.
+  debounceMs: 0,
+  debounceMaxMs: 6000,
+  rateLimit: { perChat: 30, perGlobal: 120, windowMs: 60_000 },
   selfUin: '',
   nicknames: [],
   requireMention: true,
@@ -71,6 +79,7 @@ const DEFAULTS = {
 function merge (base, extra) {
   const out = { ...base, ...extra }
   out.llm = { ...base.llm, ...(extra.llm || {}) }
+  out.rateLimit = { ...base.rateLimit, ...(extra.rateLimit || {}) }
   return out
 }
 
@@ -80,7 +89,7 @@ export function loadConfig (dir = HERE) {
     return merge(DEFAULTS, JSON.parse(readFileSync(file, 'utf8')))
   } catch (error) {
     if (error.code !== 'ENOENT') console.warn(`relay: could not read ${file}: ${error.message}`)
-    return { ...DEFAULTS, llm: { ...DEFAULTS.llm } }
+    return { ...DEFAULTS, llm: { ...DEFAULTS.llm }, rateLimit: { ...DEFAULTS.rateLimit } }
   }
 }
 
@@ -96,30 +105,6 @@ export function readToken (config) {
   return null
 }
 
-function safeEqual (a, b) {
-  const left = Buffer.from(String(a))
-  const right = Buffer.from(String(b))
-  return left.length === right.length && timingSafeEqual(left, right)
-}
-
-// LuckyLilliaBot / LLOneBot sign webhook bodies this way and send no Authorization header at all.
-function signatureMatches (raw, header, secret) {
-  const given = String(header || '')
-  if (!given.toLowerCase().startsWith('sha1=')) return false
-  return safeEqual(given, `sha1=${createHmac('sha1', secret).update(raw).digest('hex')}`)
-}
-
-const senderKey = event => `${event.message_type || 'private'}:${event.message_type === 'group' ? event.group_id : event.user_id}`
-
-export function textOf (message) {
-  const parts = Array.isArray(message) ? message : [{ type: 'text', data: { text: String(message ?? '') } }]
-  return parts
-    .filter(part => part?.type === 'text')
-    .map(part => String(part.data?.text ?? part.text ?? ''))
-    .join('\n')
-    .trim()
-}
-
 const historyFile = (config, key) => path.join(config.historyDir, `${key.replace(/[^a-zA-Z0-9_-]/g, '_')}.json`)
 
 function loadHistory (config, key) {
@@ -131,36 +116,37 @@ function saveHistory (config, key, history) {
   writeFileSync(historyFile(config, key), JSON.stringify(history.slice(-config.historyMax)), 'utf8')
 }
 
-async function sendSegments (config, token, event, segments) {
-  const id = value => (/^\d+$/.test(String(value)) ? Number(value) : value)
-  const plain = config.preferPlainText && segments.length === 1 && segments[0]?.type === 'text'
-  const body = {
-    message_type: event.message_type,
-    group_id: event.message_type === 'group' ? id(event.group_id) : undefined,
-    user_id: event.message_type === 'group' ? undefined : id(event.user_id),
-    message: plain ? segments[0].data.text : segments,
-  }
-  let response
-  try {
-    response = await fetch(`${config.onebotUrl.replace(/\/+$/, '')}/send_msg`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
-      body: JSON.stringify(body),
-    })
-  } catch (error) {
-    // Naming the failing hop matters: otherwise an unreachable gateway looks identical to a dead model.
-    throw new Error(`send_msg ${config.onebotUrl}/send_msg failed (model already answered): ${error.message}`)
-  }
-  const json = await response.json().catch(() => null)
-  if (json && json.retcode !== 0 && json.status !== 'ok') throw new Error(`send_msg: ${JSON.stringify(json).slice(0, 300)}`)
+/** OneBot-native segments (what outbound.mjs builds) to platform-neutral parts (what adapters consume). */
+export function segmentsToParts (segments) {
+  return (segments ?? []).map(segment => {
+    switch (segment.type) {
+      case 'text': return { kind: 'text', text: segment.data?.text ?? '' }
+      case 'reply': return { kind: 'quote', id: segment.data?.id }
+      case 'at': return { kind: 'mention', id: segment.data?.qq }
+      case 'image': return { kind: 'image', file: segment.data?.file, url: segment.data?.url }
+      case 'record': return { kind: 'voice', file: segment.data?.file, url: segment.data?.url }
+      case 'video': return { kind: 'video', file: segment.data?.file, url: segment.data?.url }
+      case 'file': return { kind: 'file', file: segment.data?.file, url: segment.data?.url, name: segment.data?.name }
+      default: return { kind: 'text', text: '' }
+    }
+  }).filter(part => part.kind !== 'text' || part.text)
 }
 
 /**
  * Build the relay. Every network-facing default is fail-closed: no token answers 503, an empty allowlist
- * ignores every sender, media is restricted to the configured roots, and unmentioned group chatter only
- * gets recorded instead of spending tokens.
+ * ignores every sender, media is restricted to the configured roots, and unmentioned group chatter is
+ * recorded rather than answered.
  */
-export function createRelay ({ config = loadConfig(), token = readToken(config), log = console } = {}) {
+export function createRelay ({ config = loadConfig(), token = readToken(config), log, adapter } = {}) {
+  const logger = log instanceof Object && typeof log.level === 'function' ? log : createLogger({ level: config.logLevel, sink: log ?? console })
+
+  const activeAdapter = assertAdapter(adapter ?? createOneBotAdapter({
+    onebotUrl: config.onebotUrl,
+    token,
+    selfUin: config.selfUin,
+    log: logger,
+  }))
+
   const allowFrom = new Set((config.allowFrom || []).map(String))
   const ownerIds = new Set((config.ownerIds || []).map(String))
   const state = {
@@ -168,87 +154,120 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
     ownerIds,
     codes: new Map(),
     startedAt: Date.now(),
-    usage: { calls: 0, promptTokens: 0, completionTokens: 0, totalLatencyMs: 0, lastLatencyMs: 0, skipped: 0 },
+    usage: { calls: 0, promptTokens: 0, completionTokens: 0, totalLatencyMs: 0, lastLatencyMs: 0, skipped: 0, limited: 0, errors: 0 },
   }
   const library = loadStickers(config.stickerDirs)
   const busy = new Set()
-  const queue = { chain: Promise.resolve() }
+  let queue = Promise.resolve()
 
   const wakeGate = createWakeGate(
     { selfUin: config.selfUin, nicknames: config.nicknames, requireMention: config.requireMention, atOnlyInGroup: config.atOnlyInGroup, wakeProbability: config.wakeProbability, listenDefaultMinutes: config.listenDefaultMinutes },
-    { log },
+    { log: logger },
   )
+  const limiter = createRateLimiter(config.rateLimit)
+  let debounceMs = config.debounceMs ?? 0
+  const debouncer = createDebouncer({ windowMs: Math.max(1, debounceMs), maxWaitMs: config.debounceMaxMs ?? 6000 })
 
   const stats = () => ({
+    platform: activeAdapter.name,
     endpoint: describeEndpoint(config.llm),
     hasKey: Boolean(resolveApiKey(config.llm)),
     chats: busy.size,
     stickers: stickerNames(library).length,
     listening: wakeGate.recent().chats,
     deduped: wakeGate.recent().deduped,
+    debounced: debouncer.chats().length,
+    limits: limiter.stats(),
     usage: state.usage,
+    capabilities: activeAdapter.capabilities,
+    debounceMs,
   })
 
-  const commands = createCommands(state, {
+  const registry = createCommandRegistry({ log: logger })
+  registerBuiltins(registry, state, {
     wakeGate,
     config,
     stats,
+    logger,
     clearHistory: key => { try { rmSync(historyFile(config, key)) } catch { /* nothing stored yet */ } },
+    setDebounceMs: ms => { debounceMs = ms },
   })
+  const commands = {
+    registry,
+    isOwner: key => ownerIds.has(key) || ownerIds.has(key.split(':')[1] ?? ''),
+    run: (inbound, chatKey) => registry.run(registry.match(inbound.text), {
+      chatKey,
+      inbound,
+      text: inbound.text,
+      isOwner: ownerIds.has(chatKey) || ownerIds.has(String(inbound.sender?.id ?? '')),
+      allowlisted: allowFrom.has(chatKey),
+    }),
+  }
 
-  if (!token) log.warn('relay: no token (set ' + config.tokenEnv + ' or add it to ' + config.envFile + '); inbound requests will be refused')
-  if (!allowFrom.size) log.warn('relay: allowFrom is empty, every inbound message will be ignored (owners can /allow, strangers can /pair <CODE>)')
-  if (!config.llm.model) log.warn('relay: llm.model is empty; set it in relay.config.json')
+  if (!token) logger.warn('relay: no token (set ' + config.tokenEnv + ' or add it to ' + config.envFile + '); inbound requests will be refused')
+  if (!allowFrom.size) logger.warn('relay: allowFrom is empty, every inbound message will be ignored (owners can /allow, strangers can /pair <CODE>)')
+  if (!config.llm.model) logger.warn('relay: llm.model is empty; set it in relay.config.json')
+  // Say it out loud once at start-up: a non-loopback endpoint means every chat leaves this machine.
+  try {
+    const endpointUrl = new URL(config.llm.baseURL)
+    if (!/^(127\.|localhost|::1$|\[::1\])/.test(endpointUrl.hostname)) {
+      logger.warn(`relay: model endpoint ${endpointUrl.host} is NOT loopback — chat text, images and voice you send will leave this machine`)
+    }
+  } catch { /* loadConfig already reports a malformed endpoint */ }
 
   const prompt = config.capabilityNote && (library.size || config.mediaRoots.length || config.allowImageUrls)
     ? `${config.systemPrompt}\n\n${formatCapabilityNote({ library, allowUrls: config.allowImageUrls, mediaRoots: config.mediaRoots })}`
     : config.systemPrompt
 
-  async function deliver (event, raw, { quote }) {
-    const parsed = parseRichReply(raw, { library, mediaRoots: config.mediaRoots, allowUrls: config.allowImageUrls })
-    if (parsed.rejected.length) log.warn(`relay: refused directives from the model: ${parsed.rejected.join(', ')}`)
-    const segments = parsed.segments.length ? parsed.segments : [{ type: 'text', data: { text: raw } }]
-    const wantQuote = quote || parsed.flags.reply || config.quoteReplies === 'always'
-      || (config.quoteReplies === 'group' && event.message_type === 'group')
-    const messageId = Number(event.message_id)
-    if (wantQuote && Number.isFinite(messageId) && messageId > 0) segments.unshift({ type: 'reply', data: { id: String(messageId) } })
-
-    const chunks = splitSegments(segments, config.maxReplyChars)
-    for (const [index, chunk] of chunks.entries()) await sendSegments(config, token, event, chunk)
-    if (chunks.length > 1) log.log(`relay: reply split into ${chunks.length} messages`)
-    return chunks.length
+  async function outbound (inbound, segments) {
+    const parts = fitToCapabilities(activeAdapter, segmentsToParts(segments), { onRefused: error => logger.warn(`relay: ${error.message}`) })
+    if (!parts.length) return 0
+    let sent = 0
+    for (const chunk of splitSegments(segments, config.maxReplyChars)) {
+      const result = await attempt(`send via ${activeAdapter.name}`, logger, () => activeAdapter.send(inbound, segmentsToParts(chunk)), { refSeed: inbound.chatKey })
+      if (!result.ok) throw result.error
+      sent += 1
+    }
+    if (sent > 1) logger.info(`relay: reply split into ${sent} messages`)
+    return sent
   }
 
-  async function process (event, key, inbound, context) {
-    const history = loadHistory(config, key)
+  async function answer (inbound, batch, context = []) {
+    const texts = (batch ?? [inbound]).map(item => item.text)
+    const history = loadHistory(config, inbound.chatKey)
     const messages = [{ role: 'system', content: prompt }]
-    if (context?.length) {
-      messages.push({
-        role: 'system',
-        content: 'Recent messages in this chat you did not answer, oldest first:\n' + context.slice(-40).map(item => `${item.from}: ${item.text}`).join('\n'),
-      })
+    if (context.length) {
+      messages.push({ role: 'system', content: 'Recent messages in this chat you did not answer, oldest first:\n' + context.slice(-40).map(item => `${item.from}: ${item.text}`).join('\n') })
     }
-    messages.push(...history, { role: 'user', content: inbound })
+    messages.push(...history, { role: 'user', content: texts.length > 1 ? texts.join('\n') : texts[0] })
 
     const started = Date.now()
-    try {
-      const completion = await chatCompletion(config.llm, messages, { log })
-      const latency = Date.now() - started
-      state.usage.calls += 1
-      state.usage.promptTokens += completion.usage?.prompt_tokens ?? 0
-      state.usage.completionTokens += completion.usage?.completion_tokens ?? 0
-      state.usage.totalLatencyMs += latency
-      state.usage.lastLatencyMs = latency
-
-      history.push({ role: 'user', content: inbound }, { role: 'assistant', content: completion.text })
-      saveHistory(config, key, history)
-      await deliver(event, completion.text, {})
-    } catch (error) {
-      log.error(`relay: ${error.message}`)
-      if (config.replyOnError) await sendSegments(config, token, event, [{ type: 'text', data: { text: 'Could not answer that one.' } }])
-    } finally {
-      busy.delete(key)
+    const result = await attempt(`model ${config.llm.model}`, logger, () => chatCompletion(config.llm, messages, { log: logger }), { refSeed: inbound.chatKey })
+    if (!result.ok) {
+      const backoff = limiter.noteFailure(inbound.chatKey)
+      state.usage.errors += 1
+      logger.error(`relay: cooldown ${backoff} ms after failure for ${inbound.chatKey}`)
+      if (config.replyOnError) await outbound(inbound, [{ type: 'text', data: { text: 'Could not answer that one.' } }]).catch(() => {})
+      return
     }
+    const completion = result.value
+    const latency = Date.now() - started
+    limiter.noteSuccess(inbound.chatKey)
+    state.usage.calls += 1
+    state.usage.promptTokens += completion.usage?.prompt_tokens ?? 0
+    state.usage.completionTokens += completion.usage?.completion_tokens ?? 0
+    state.usage.totalLatencyMs += latency
+    state.usage.lastLatencyMs = latency
+
+    const parsed = parseRichReply(completion.text, { library, mediaRoots: config.mediaRoots, allowUrls: config.allowImageUrls })
+    if (parsed.rejected.length) logger.warn(`relay: refused directives from the model: ${parsed.rejected.join(', ')}`)
+    const segments = parsed.segments.length ? parsed.segments : [{ type: 'text', data: { text: completion.text } }]
+    const wantQuote = parsed.flags.reply || config.quoteReplies === 'always' || (config.quoteReplies === 'group' && inbound.chat.kind === 'group')
+    if (wantQuote && inbound.id) segments.unshift({ type: 'reply', data: { id: String(inbound.id) } })
+
+    history.push({ role: 'user', content: texts.length > 1 ? texts.join('\n') : texts[0] }, { role: 'assistant', content: completion.text })
+    saveHistory(config, inbound.chatKey, history)
+    await outbound(inbound, segments)
   }
 
   function handle (req, res) {
@@ -260,103 +279,110 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
     if (req.method !== 'POST') return reply(405, { error: 'POST only' })
     if (!token) return reply(503, { error: 'no token: set the tokenEnv variable or add it to the envFile' })
 
-    const chunks = []
+    const rawChunks = []
     let size = 0
     req.on('data', chunk => {
       size += chunk.length
-      if (size > config.maxBodyBytes) { chunks.length = 0; reply(400, { error: 'body over the size cap' }); req.destroy(); return }
-      chunks.push(chunk)
+      if (size > config.maxBodyBytes) { rawChunks.length = 0; reply(400, { error: 'body over the size cap' }); req.destroy(); return }
+      rawChunks.push(chunk)
     })
     req.on('end', () => {
       if (size > config.maxBodyBytes) return
-      const raw = Buffer.concat(chunks)
-      const bearer = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '')
-      if (!safeEqual(bearer, token) && !signatureMatches(raw, req.headers['x-signature'], token)) {
-        return reply(401, { error: 'bad token' })
-      }
+      const raw = Buffer.concat(rawChunks)
+      if (!activeAdapter.verifyWebhook?.(raw, req.headers)) return reply(401, { error: 'bad token' })
+
       let event
       try { event = JSON.parse(raw.toString('utf8')) } catch { return reply(400, { error: 'expected a JSON body' }) }
       if (!event || typeof event !== 'object') return reply(400, { error: 'expected a JSON object' })
       reply(200, {})
 
-      if (event.post_type !== 'message') return
-      const key = senderKey(event)
-      // A photo or voice note becomes a described turn rather than disappearing.
-      const inbound = summarizeInbound(event.message)
+      const inbound = activeAdapter.parse(event, { selfUin: wakeGate.selfUin() })
       if (!inbound) return
+      const chatKey = activeAdapter.name === 'onebot11'
+        ? `${inbound.chat.kind}:${inbound.chat.id}`
+        : `${inbound.platform}:${inbound.chat.kind}:${inbound.chat.id}`
+      // One key everywhere: history files, allowlist, wake buffer and rate buckets must agree, otherwise
+      // the same chat silently gets two identities.
+      inbound.chatKey = chatKey
+      if (!inbound.text) return
 
-      // Allowlisting still gates everything, except the two commands that let an outsider be admitted
-      // by an owner and see how to ask.
-      const command = parseLeadingCommand(inbound)
-      if (!allowFrom.has(key)) {
-        if (command === 'pair' || command === 'help') {
-          queue.chain = queue.chain.then(async () => {
-            const result = await commands.run(event, key, inbound)
-            if (result?.reply) await sendSegments(config, token, event, [{ type: 'text', data: { text: result.reply } }])
-          }).catch(error => log.error(`relay: ${error.message}`))
-          return
-        }
-        log.log(`relay: ignored message from ${key} (not in allowFrom)`)
+      const matched = registry.match(inbound.text)
+      if (!allowFrom.has(chatKey) && !(matched?.entry && matched.entry.permission === 'anyone')) {
+        logger.info(`relay: ignored message from ${chatKey} (not in allowFrom)`)
+        return
+      }
+      if (matched) {
+        queue = queue.then(async () => {
+          const result = await commands.run(inbound, chatKey)
+          if (result?.reply) await outbound(inbound, [{ type: 'text', data: { text: result.reply } }])
+        }).catch(error => logger.error(`relay: ${error.message}`))
         return
       }
 
-      if (command) {
-        queue.chain = queue.chain.then(async () => {
-          const result = await commands.run(event, key, inbound)
-          if (result?.reply) await sendSegments(config, token, event, [{ type: 'text', data: { text: result.reply } }])
-        }).catch(error => log.error(`relay: ${error.message}`))
-        return
-      }
-
-      const decision = wakeGate.decide(event, { text: textOf(event.message), senderKey: key })
+      const decision = wakeGate.decide(inbound, { text: inbound.text, senderKey: chatKey })
       if (!decision.wake) {
         state.usage.skipped += 1
-        if (decision.reason !== 'duplicate' && decision.reason !== 'self') log.log(`relay: ${key} not woken (${decision.reason}), recorded instead`)
+        if (decision.reason !== 'duplicate' && decision.reason !== 'self') logger.info(`relay: ${chatKey} not woken (${decision.reason}), recorded instead`)
+        return
+      }
+      const allowance = limiter.check(chatKey)
+      if (!allowance.allowed) {
+        state.usage.limited += 1
+        logger.warn(`relay: rate limited ${chatKey} (${allowance.reason}, retry in ${Math.round((allowance.retryAfterMs ?? 0) / 1000)}s)`)
         return
       }
 
-      if (busy.has(key)) log.log(`relay: ${key} still busy, this message waits its turn`)
-      busy.add(key)
-      queue.chain = queue.chain
-        .then(() => process(event, key, inbound, decision.context))
-        .catch(error => { busy.delete(key); log.error(`relay: ${error.message}`) })
+      if (busy.has(chatKey)) logger.info(`relay: ${chatKey} still busy, this message waits its turn`)
+      busy.add(chatKey)
+
+      const dispatch = batch => {
+        queue = queue.then(() => answer(inbound, batch, decision.context)).catch(error => logger.error(`relay: ${error.message}`))
+      }
+      if (debounceMs > 0) debouncer.add(chatKey, inbound, batch => { busy.delete(chatKey); dispatch(batch) })
+      else { busy.delete(chatKey); dispatch([inbound]) }
     })
   }
 
   return {
     handle,
     config,
+    logger,
+    adapter: activeAdapter,
     ready: Boolean(token),
     stats,
     wakeGate,
-    state,
+    limiter,
+    debouncer,
+    registry,
     allowFrom,
-    help: HELP,
-    /** Call once the gateway is reachable: without selfUin the relay cannot filter its own echoes. */
+    state,
+    debounceWindow: () => debounceMs,
+    setDebounceMs (ms) { debounceMs = Math.max(0, Number(ms) || 0) },
     async discoverSelf () {
-      const uin = await discoverSelfUin(config.onebotUrl, token, { log })
-      if (uin) wakeGate.setSelfUin(uin)
-      return uin
+      if (typeof activeAdapter.call !== 'function') return ''
+      try {
+        const data = await activeAdapter.call('get_login_info', {})
+        const uin = String(data?.user_id ?? data?.uin ?? '')
+        if (uin) wakeGate.setSelfUin(uin)
+        return uin
+      } catch (error) {
+        logger.warn(`relay: could not discover the account id (${error.message}); own-message filtering stays off`)
+        return ''
+      }
     },
   }
 }
 
-function parseLeadingCommand (text) {
-  const trimmed = String(text ?? '').trim()
-  if (!trimmed.startsWith('/')) return null
-  return (trimmed.slice(1).split(/\s+/)[0] || '').toLowerCase()
-}
-
 export function startServer (relay, log = console) {
   const server = http.createServer(relay.handle)
-  return new Promise(resolve => server.listen(relay.config.listenPort, relay.config.listenHost, () => {
+  return new Promise(resolve => server.listen(relay.config.listenHost === undefined ? 3200 : relay.config.listenPort, relay.config.listenHost, () => {
     const stats = relay.stats()
     log.log(`relay: listening on http://${relay.config.listenHost}:${server.address().port}${relay.config.inboundPath}`)
-    log.log(`relay: model ${stats.endpoint}, key ${stats.hasKey ? 'present' : 'none'}, reasoning=${relay.config.llm.reasoningEffort || 'default'}`)
-    log.log(`relay: send_msg -> ${relay.config.onebotUrl}, allowFrom=${relay.config.allowFrom.length ? relay.config.allowFrom.join(',') : '(empty, ignoring all)'}`)
-    log.log(`relay: stickers=${stats.stickers}, mediaRoots=${relay.config.mediaRoots.join(',') || '(none)'}, chunk limit=${relay.config.maxReplyChars}`)
-    log.log(`relay: groups need ${relay.config.atOnlyInGroup ? 'an @ (hard)' : relay.config.requireMention ? '@ or nickname or /listen' : `mention/nickname or ${relay.config.wakeProbability * 100}% sampling`}`)
-    relay.discoverSelf().then(uin => { if (uin) log.log(`relay: self QQ = ${uin} (own messages will be ignored)`) }).catch(() => {})
+    log.log(`relay: platform=${stats.platform} model=${stats.endpoint} key=${stats.hasKey ? 'present' : 'none'} reasoning=${relay.config.llm.reasoningEffort || 'default'}`)
+    log.log(`relay: capabilities ${Object.entries(stats.capabilities).filter(([, v]) => v).map(([k]) => k).join(', ') || '(text only)'}`)
+    log.log(`relay: allowFrom=${relay.config.allowFrom.length ? relay.config.allowFrom.join(',') : '(empty, ignoring all)'} chunk=${relay.config.maxReplyChars} debounce=${stats.debounceMs}ms`)
+    log.log(`relay: wake=${relay.config.requireMention ? 'mention/nickname/listen' : `mention/nickname/listen or ${relay.config.wakeProbability * 100}% sampling`}, rate=${JSON.stringify(relay.config.rateLimit)}`)
+    relay.discoverSelf().then(uin => { if (uin) log.log(`relay: account id ${uin} (own messages will be ignored)`) }).catch(() => {})
     resolve(server)
   }))
 }
@@ -367,7 +393,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToP
     const token = readToken(config)
     const masked = JSON.parse(JSON.stringify(config))
     masked.token = token ? `<${token.length} chars>` : '<missing>'
-    masked.llm.apiKey = resolveApiKey(config) ? `<${resolveApiKey(config).length} chars>` : '<none>'
+    const key = resolveApiKey(config)
+    masked.llm.apiKey = key ? `<${key.length} chars>` : '<none>'
     masked.llm.apiKeyEnv = config.llm.apiKeyEnv || '<unset>'
     console.log(JSON.stringify(masked, null, 2))
     process.exit(0)
