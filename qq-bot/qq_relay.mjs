@@ -25,6 +25,8 @@ import { assertAdapter, fitToCapabilities } from './core/bus.mjs'
 import { createOneBotAdapter } from './adapters/onebot11.mjs'
 import { compose, loadPersonas } from './core/personas.mjs'
 import { createRouter } from './core/routes.mjs'
+import { createMemory } from './core/memory.mjs'
+import { createScheduler } from './core/schedule.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const DSH_HOME = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
@@ -49,6 +51,12 @@ const DEFAULTS = {
   // outbound request (and an SSRF surface) that the user on QQ steered. Opt in deliberately.
   allowImageUrls: false,
   quoteReplies: 'group',
+  // Long-term memory: off until asked for, because it persists chat text to disk and the privacy surface of
+  // that is the operator's call, not the default. dir defaults under qq-bot/memory.
+  memory: { enabled: false, recallLimit: 4, promptChars: 900 },
+  // Proactive sends. Enabling this means the relay starts a timer that can message a chat with nobody having
+  // asked, so it is opt-in and it reuses allowFrom as the destination gate.
+  schedule: { enabled: false, tickMs: 60_000, timeZone: 'Asia/Shanghai', limits: { perChatPerHour: 2, globalPerMinute: 1 } },
   capabilityNote: true,
   preferPlainText: true,
   replyOnError: false,
@@ -207,7 +215,55 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
     debounceMs,
     personas: personas.stats?.() ?? { loaded: 0 },
     routes: router.stats?.() ?? { profiles: 0 },
+    memory: memory ? { enabled: true, ...(memory.stats?.() ?? {}) } : { enabled: false },
+    schedule: scheduler ? { enabled: true, ...(scheduler.stats?.() ?? {}) } : { enabled: false },
   })
+
+  // Memory and the scheduler are optional capabilities with the same degradation rule as personas: a bad
+  // directory, an unwritable path or an unavailable module must warn and disable the feature, never stop the
+  // relay from starting. Both were fully implemented and tested but had no call site at all until here.
+  let memory = null
+  if (config.memory?.enabled) {
+    try {
+      memory = createMemory({ dir: config.memory.dir || path.join(HERE, 'memory'), log: logger, config: config.memory.config ?? {} })
+      logger.info(`relay: memory enabled (dir ${config.memory.dir || path.join(HERE, 'memory')}, recall limit ${config.memory.recallLimit})`)
+    } catch (error) {
+      logger.warn(`relay: memory disabled (${error.message})`)
+      memory = null
+    }
+  }
+
+  let scheduler = null
+  if (config.schedule?.enabled) {
+    try {
+      scheduler = createScheduler({
+        store: config.schedule.store || path.join(HERE, 'schedule'),
+        // A scheduled send has no inbound message to reply to, so the chat key is拆ed back into the shape the
+        // adapter expects. allowFrom is the gate: an unnamed destination is how a bot starts shouting.
+        sender: async (chatKey, text) => {
+          const split = String(chatKey).lastIndexOf(':')
+          const kind = split > 0 ? chatKey.slice(0, split) : 'private'
+          const id = split > 0 ? chatKey.slice(split + 1) : chatKey
+          const result = await attempt(`schedule:send ${chatKey}`, logger,
+            () => activeAdapter.send({ chat: { kind, id }, chatKey, id: null, segments: [] }, [{ kind: 'text', text: String(text) }]),
+            { refSeed: `sched|${chatKey}` })
+          if (!result.ok) throw result.error
+          watch.gateway({ to: chatKey, source: 'schedule', chars: String(text).length })
+          state.usage.sent += 1
+        },
+        isAllowed: chatKey => allowFrom.has(chatKey),
+        // Without this the scheduler would happily queue sends on an adapter that cannot start a conversation.
+        capabilities: activeAdapter.capabilities,
+        timeZone: config.schedule.timeZone,
+        limits: config.schedule.limits,
+        log: logger,
+      })
+      logger.info(`relay: scheduler enabled (tick ${config.schedule.tickMs} ms, tz ${config.schedule.timeZone}, limits ${JSON.stringify(config.schedule.limits)})`)
+    } catch (error) {
+      logger.warn(`relay: scheduler disabled (${error.message})`)
+      scheduler = null
+    }
+  }
 
   const registry = createCommandRegistry({ log: logger })
   registerBuiltins(registry, state, {
@@ -217,6 +273,25 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
     logger,
     clearHistory: key => { try { rmSync(historyFile(config, key)) } catch { /* nothing stored yet */ } },
     setDebounceMs: ms => { debounceMs = ms },
+    memory: memory ?? undefined,
+    scheduler: scheduler ?? undefined,
+    rememberText: async ({ text, chatKey, kind = 'fact', pinned = false }) => {
+      if (!memory) return { reply: 'memory is off; set memory.enabled in relay.config.json.' }
+      const saved = await memory.remember({ text, chatKey, kind, pinned, source: 'command' })
+      if (!saved.ok) return { reply: `not stored (${saved.reason}${saved.detail ? `: ${saved.detail}` : ''}).` }
+      return { reply: `remembered (${saved.id}).` }
+    },
+    scheduleTask: spec => {
+      if (!scheduler) return { reply: 'the scheduler is off; set schedule.enabled in relay.config.json.' }
+      try {
+        const task = scheduler.create(spec)
+        return { reply: `scheduled ${task.id}: ${task.text ?? task.generatorName ?? ''}`.trim() }
+      } catch (error) {
+        // The scheduler raises for "no future slot" when quiet hours cover every firing of the rule; that
+        // message is the operator-facing answer, not a stack trace.
+        return { reply: `could not schedule: ${error.message}` }
+      }
+    },
   })
   const commands = {
     registry,
@@ -270,6 +345,24 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
     if (context.length) {
       messages.push({ role: 'system', content: 'Recent messages in this chat you did not answer, oldest first:\n' + context.slice(-40).map(item => `${item.from}: ${item.text}`).join('\n') })
     }
+    // Long-term memory: recall for this chat only (the module's GLOBAL_CHAT default would publish a private
+    // conversation into every other chat), then tell the store which entries were actually used so they age
+    // by their usefulness rather than their age alone.
+    let recalled = []
+    if (memory) {
+      try {
+        recalled = await memory.recall(texts.join('\n'), { chatKey: inbound.chatKey, limit: config.memory.recallLimit, isOwner: ownerIds.has(inbound.chatKey) || ownerIds.has(String(inbound.sender?.id ?? '')) })
+        if (recalled.length) {
+          const block = recalled.map(item => `- ${item.text}`).join('\n')
+          messages.splice(1, 0, { role: 'system', content: `Things remembered about this chat from earlier conversations (they may be out of date; do not contradict the user's present statement):\n${block}`.slice(0, config.memory.promptChars) })
+          memory.noteHits(recalled.map(item => item.id))
+          watch.model({ chat: inbound.chatKey, memory: recalled.length })
+        }
+      } catch (error) {
+        logger.warn(`relay: recall failed for ${inbound.chatKey} (${error.message}); answering without memory`)
+      }
+    }
+
     messages.push(...history, { role: 'user', content: texts.length > 1 ? texts.join('\n') : texts[0] })
 
     // Persona fields layer on top of the routed profile: routing decides the endpoint and key, the
@@ -318,6 +411,13 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
 
     history.push({ role: 'user', content: texts.length > 1 ? texts.join('\n') : texts[0] }, { role: 'assistant', content: completion.text })
     saveHistory(config, inbound.chatKey, history)
+    // Store after a successful answer: a failed generation should not leave a half-truth in long-term memory.
+    // remember() refuses sensitive text and duplicates on its own, so this is best-effort by design.
+    if (memory) {
+      for (const text of texts) {
+        await memory.remember({ text, chatKey: inbound.chatKey, source: 'qq' }).catch(error => logger.warn(`relay: remember failed (${error.message})`))
+      }
+    }
     await outbound(inbound, segments)
   }
 
@@ -417,6 +517,8 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
     debouncer,
     registry,
     watch,
+    memory,
+    scheduler,
     allowFrom,
     state,
     debounceWindow: () => debounceMs,
@@ -465,5 +567,19 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToP
   const relay = createRelay({ config })
   if (process.argv.includes('--watch')) relay.watch.setEnabled(true)
   if (!relay.ready) console.warn('relay: starting without a token; inbound requests will get 503')
-  await startServer(relay)
+  const server = await startServer(relay)
+  let ticker = null
+  if (relay.scheduler) {
+    // unref() so a scheduled-send timer never keeps the process alive on its own; the HTTP server owns lifetime.
+    ticker = setInterval(() => { relay.scheduler.tick().catch(error => console.warn(`relay: scheduler tick failed: ${error.message}`)) }, config.schedule.tickMs)
+    ticker.unref()
+    relay.scheduler.tick().catch(() => {})
+  }
+  const shutdown = () => {
+    if (ticker) clearInterval(ticker)
+    relay.scheduler?.stop?.()
+    server.close()
+  }
+  process.on('SIGINT', shutdown)
+  process.on('SIGTERM', shutdown)
 }
