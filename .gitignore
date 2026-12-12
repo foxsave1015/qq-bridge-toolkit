@@ -53,3 +53,11 @@ QQNT/
 # but it is not tracked here and must not be edited from this repo.
 dsh-bilibili-toolkit/
 tests/bili_*.py
+
+# helper drivers and their temp message files live at the repository root during
+# automation; a blind `git add -A` committed them twice, so refuse them by name
+*.tmp
+COMMIT_MSG*
+cleanup_prs.py
+final.py
+ship.py
