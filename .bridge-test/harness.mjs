@@ -198,8 +198,9 @@ check('group sender created its own session', ctx.calls.created.length === 2)
 const groupSession = String(ctx.calls.created[1].sessionId)
 check('two chats mapped independently', groupSession !== sessionId)
 const long = '长'.repeat(1200)
+const beforeGroup = received.length
 emit(ctx, groupSession, { type: 'assistant/message', data: { stream: [{ type: 'text-delta', text: long }] } })
-await new Promise(resolve => setTimeout(resolve, 120))
+await until(() => received.length > beforeGroup)
 const groupReply = received[received.length - 1]
 check('group reply carries group_id as a number and not user_id',
   groupReply?.body?.group_id === 222 && groupReply?.body?.user_id === undefined, JSON.stringify(groupReply?.body))
