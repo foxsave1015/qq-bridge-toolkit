@@ -34,6 +34,33 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/qq-stack.ps1 start|s
 1. `scripts/local.ps1` 必须存成 **UTF-8 with BOM**。里面是中文路径 `E:\MC\环境\node\...`，PowerShell 5.1 对无 BOM 的 UTF-8 按 ANSI 解码，`NODE_BIN` 直接变乱码 → `Test-Path` 失败 → 报 `node not found`。所以仓库里三个 bundle 的 JS 与脚本注释全用 ASCII，就是为这个。
 2. `qq-stack.ps1 start` **不能接管道**（`| Out-String`、`| Select-Object`）。`Start-Process -RedirectStandardOutput` 会让子进程继承 stdout 句柄，外层管道会一直等到进程退出——我这边表现为"卡了 10 分钟"，其实三个进程全都起好了（用文件重定向复测：14 秒正常返回）。
 
+⚠ 第三个同类坑（本轮新踩，方向正好相反）：**`~/.ssh/config` 必须是纯 ASCII、无 BOM**。用 `Add-Content -Encoding UTF8` 追加会在文件头写入 BOM，ssh 直接 `line 1: no argument after keyword "\357\273\277"` 终止。同一台机器上，PowerShell 里"带中文就用 BOM、给别的程序读就别带 BOM"要按消费者区分。
+
+---
+
+## 5C. GitHub 上传通道（本轮实测）
+
+✅ 当场测的连通性（这台机器的网络对 GitHub 是**分路径可用**）：
+
+| 目标 | 结果 |
+|---|---|
+| `api.github.com` | **200 可用**（整轮侦察都走它） |
+| `raw.githubusercontent.com` / `codeload.github.com` / `objects.githubusercontent.com` | 可用（curl/Schannel；`Invoke-WebRequest` 的 .NET 栈对 objects 会 TLS 断） |
+| `github.com` **HTTPS** | **被重置**：`curl: (56) Recv failure: Connection was reset`，19.7s，先后解析到 20.205.243.166 / 57.155.223.240 / 20.247.166.64 都一样 |
+| `ssh.github.com:443` | **TCP 通** |
+| `github.com:22` | TCP 通 |
+
+⇒ `gh auth login --web`（设备码）必然失败——它要 POST `github.com/login/device/code`，撞死在上面那条被重置的路径上（两次尝试都失败：一次拿不到 code，一次 code _exchange 超时）。**别在这里重试 gh 网页登录。**
+
+✅ 可用路线（已配好）：
+- 专用密钥 `C:\Users\Administrator\.ssh\qq_toolkit_ed25519`（ed25519，无口令，comment `qq-bridge-toolkit@local`），**没动你原有的 ssh 文件**
+- `~/.ssh/config` 把 `Host github.com` 路由到 `HostName ssh.github.com` + `Port 443` + `IdentitiesOnly yes`
+- 实测：`ssh -T git@github.com` → `git@ssh.github.com: Permission denied (publickey)` = **隧道通了，只差你在 GitHub 上加公钥**
+- 公钥：`ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIj2xBT5Zdd2n6/PGVtIFJ8rCrOJb5iruAAufVOQ2gpb qq-bridge-toolkit@local`
+- 推送：`scripts/push-github.ps1 -Owner <你的登录名>`（会先自测身份，失败时告诉你缺哪一步；SSH 不能建仓库，所以要先在网页建**空**仓库 `qq-bridge-toolkit`，不要勾 README/license）
+
+⚠ 未验证：加公钥之后的真实 push（等你操作）。
+
 ---
 
 ## 1. 这台机器上现在有什么

@@ -15,7 +15,7 @@
 // so a stray file cannot quietly ride into a public release. A failed assertion exits non-zero and removes
 // the archive it just wrote.
 import { createHash } from 'node:crypto'
-import { deflateRawSync, inflateSync } from 'node:zlib'
+import { deflateRawSync, inflateRawSync } from 'node:zlib'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -478,10 +478,11 @@ function writeZip (file, entries, stamp) {
     const record = Buffer.alloc(46)
     record.writeUInt32LE(0x02014b50, 0)
     record.writeUInt16LE((3 << 8) | 20, 4) // made by unix, format 2.0
-    record.writeUInt16LE(0x0800, 6)
-    record.writeUInt16LE(stored ? 0 : 8, 8)
-    record.writeUInt16LE(time, 10)
-    record.writeUInt16LE(date, 12)
+    record.writeUInt16LE(20, 6)            // version needed to extract
+    record.writeUInt16LE(0x0800, 8)        // flags: UTF-8 names
+    record.writeUInt16LE(stored ? 0 : 8, 10)
+    record.writeUInt16LE(time, 12)
+    record.writeUInt16LE(date, 14)
     record.writeUInt32LE(crc, 16)
     record.writeUInt32LE(body.length, 20)
     record.writeUInt32LE(raw.length, 24)
@@ -536,7 +537,13 @@ function verifyZip (file, entries) {
     const dataStart = localOffset + 30 + buffer.readUInt16LE(localOffset + 26) + buffer.readUInt16LE(localOffset + 28)
     if (dataStart + compressedSize > buffer.length) throw new Error(`${name}: data runs past the end of the archive`)
     const stored = buffer.subarray(dataStart, dataStart + compressedSize)
-    const raw = method === 0 ? stored : inflateSync(stored)
+    // inflateRaw, not inflate: the entries hold raw deflate streams with no zlib header.
+    let raw
+    try {
+      raw = method === 0 ? stored : inflateRawSync(stored)
+    } catch (error) {
+      throw new Error(`${name}: decode failed (${error.code}, method=${method}, compressed=${compressedSize}, uncompressed=${uncompressedSize})`)
+    }
     if (raw.length !== uncompressedSize) throw new Error(`${name}: size mismatch ${raw.length} != ${uncompressedSize}`)
     if (crc32(raw) !== crc) throw new Error(`${name}: CRC mismatch`)
   }
