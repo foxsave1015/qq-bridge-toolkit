@@ -143,3 +143,20 @@ describe optimistically.
   `curl --data-binary @FILE`.
 - Paths inside `python -c` / `node -e` one-liners got mangled into `E:\MC\1\MCendorllbotinllbotdata` here.
   Absolute paths belong in a written file.
+
+## Companion skills, and which one wins
+
+This workspace also carries general-purpose handbooks (`engineering-rigor`, `git-github`,
+`project-conventions`, `human-style`, `repo-writing`, `python-conventions`, `javascript-conventions`,
+`powershell-conventions`, `refactoring`, `performance`, `migration`, `github-account-ops`). They describe
+good practice in general. This file is not a rival handbook: it is the list of **things that actually went
+wrong here**, with the measurement that caught each one.
+
+Where the two overlap, this file states the local rule and why:
+
+- general: "verify with the right method for the change type" → here: run the specific commands in §1 and
+  read the file back, because a tool's own success echo has been wrong in both directions
+- general: "do not commit secrets" → here: never `git add -A` from inside a script that lives in the
+  repository, because that committed a helper and its message file onto `main` twice
+- general: "write human-looking docs" → here: numbers in documents are injected from a measured run
+  (`npm run test:counts`), because four published totals here were wrong while reading perfectly naturally
