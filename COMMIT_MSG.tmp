@@ -1,0 +1,5 @@
+chore: enforce an encoding contract for text files
+
+check-encoding.py now covers .ps1 as well, which is how it found scripts/qq-stack.ps1 carrying Chinese text with no BOM - the same class of defect that previously forced a utf-8-sig workaround in CI and broke local.ps1 on Windows PowerShell 5.1.
+
+Controls, each shown firing: a BOM in a .py fails; a non-ASCII .ps1 without a BOM fails; a non-ASCII .ps1 with a BOM passes. The first version of the checker silently never evaluated the .ps1 rule because .ps1 was not in the scanned extension set - a rule that cannot run is not a rule.

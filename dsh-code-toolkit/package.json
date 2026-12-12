@@ -1,8 +1,8 @@
 {
   "name": "@local/dsh-code-toolkit",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
-  "description": "Coding-support skills and scripts for agent sessions: bounded repository maps and change self-review.",
+  "description": "Coding-support skills for agent sessions: bounded repository maps, change self-review, and an engineering-discipline checklist distilled from defects actually made in this workspace.",
   "type": "module",
   "exports": {
     ".": "./index.js",
@@ -18,9 +18,12 @@
     "assets/repo-map/scripts/repo_map.py",
     "assets/change-review/SKILL.md",
     "assets/change-review/scripts/change_review.py",
-    "icon.svg"
+    "icon.svg",
+    "assets/engineering-discipline/SKILL.md"
   ],
   "dsh": {
-    "bundle": { "patch": "./cordis.patch.yml" }
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
   }
 }
