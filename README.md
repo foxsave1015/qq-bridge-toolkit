@@ -12,7 +12,7 @@ Everything here is local-first: the model endpoint, the transcripts, and the tok
 
 | Piece | State |
 |---|---|
-| `qq-bot/qq_relay.mjs` — DSH-free relay | working; 51 offline checks, plus a measured round trip on a local 125B engine (~0.5 s) |
+| `qq-bot/qq_relay.mjs` — DSH-free relay | working; 945 offline Node checks across 12 suites, plus 129 Python checks for the Bilibili bundle |
 | rich replies (image / sticker / quote / mention / voice / video / file) | works; confined by a media-root whitelist, 36 parser checks |
 | platform adapter layer | works; `qq-bot/core/bus.mjs` defines the contract and enforces declared capabilities, `adapters/onebot11.mjs` (QQ) and `adapters/telegram.mjs` (181 offline checks) implement it. The Telegram adapter has **never round-tripped to the real Bot API** from this repo — its tests are contract evidence, not service evidence |
 | per-chat personas, model routing, long-term memory, scheduler, vision/TTS/ASR providers | implemented and covered offline (personas 64, routes 41, memory 115, schedule 174, media 73, speech 67); every external service path stays unverified until you configure one |
@@ -124,6 +124,11 @@ Two inbound auth forms are accepted, because real gateways differ: `Authorizatio
 LLOneBot send, with no Authorization header at all). Comparison is constant-time.
 
 ## Testing
+
+The suite is measured, not just counted. `npm run test:mutation` breaks the source on purpose and requires
+the tests to go red; the current kill rate is **96% (25 of 26 mutants)**, and `docs/quality.md` names the
+survivor instead of hiding it. That process found 38%-coverage claims, an OR-assertion that masked dead
+code, and four shipped bugs — read it before trusting any green badge here.
 
 ```sh
 node .bridge-test/harness.mjs     # 44 checks: auth both ways, size cap, allowlist, session per chat,

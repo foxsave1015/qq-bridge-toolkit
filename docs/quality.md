@@ -8,7 +8,9 @@ value exists. This file records what we actually measure, including the parts th
 ```sh
 node scripts/audit-assertions.mjs    # how many assertions could not fail for the reason they claim
 node scripts/mutation-test.mjs       # break the source; the suite must go red
-node tests/*.mjs                     # the suites themselves
+npm test                             # every suite
+node scripts/demo.mjs --mock         # the pipeline end to end, no model, no gateway
+node scripts/check-sign-token.mjs    # does a signing-service Auth Token actually work?
 ```
 
 ### 1. Assertion-strength audit
@@ -37,16 +39,22 @@ The first measurement of this number was **38%**. The gap was real and it was da
   `/level`, `/logs`, `/model`.
 - Allowing a pairing code to be replayed — green. Now covered.
 
-The two surviving mutants, stated plainly rather than hidden:
+The one surviving mutant, stated plainly rather than hidden:
 
-1. `telegram.mjs`: dropping `if (!given) return false` survives, because a second guard immediately below
-   also rejects. That is defence in depth working as designed, but it means one of the two layers is not
-   independently pinned by a test.
-2. `routes.mjs`: removing the `MAX_CANDIDATES` ceiling survives. The candidate list is short in every
-   fixture, so no test reaches the bound. A fixture with a deep fallback chain is owed.
+1. `telegram.mjs`: dropping `if (!given) return false` survives because a guard immediately above also
+   rejects a missing secret. That is defence in depth working as designed — but it also means this specific
+   mutant is *equivalent*: removing it changes no observable behaviour. The honest response is to pin each
+   layer with its own test, which is still owed.
 
-`3 stale patterns` is itself a signal: the mutation table drifts from the code it attacks. It is a test
-asset and needs the same maintenance as the tests.
+A second lesson worth keeping on the record: an earlier assertion read
+`/already used|no such code/`. Accepting either outcome let the suite stay green after the single-use guard
+was deleted, and it hid a second defect — the handler removed the code from the map, so the `usedBy` branch
+was unreachable dead code. Fixing the behaviour (keep the record until it expires, so an owner can see who
+admitted whom) made the mutant killable and the assertion exact.
+
+A mutation table is a test asset and drifts from the code it attacks: three of its patterns had silently
+gone stale, which inflates the kill rate by shrinking the denominator. The script now reports stale patterns
+separately so that cannot be missed.
 
 ## Bugs this process found in code I had already called done
 
