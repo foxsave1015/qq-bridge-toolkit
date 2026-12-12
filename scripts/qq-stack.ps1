@@ -1,7 +1,7 @@
 # Start / stop / inspect the QQ stack: the LuckyLilliaBot gateway (headless) and the DSH-free relay.
 #
-#   pwsh -File scripts/qq-stack.ps1 start | stop | status
-#   (plain `&` on the file may be blocked by the execution policy; use -File with a shell that allows it)
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/qq-stack.ps1 start | stop | status | logs
+#   (on PowerShell 7 use `pwsh -File ...`; a bare `& file.ps1` is usually blocked by the execution policy)
 #
 # Paths are derived from this file's location, so the repo can live anywhere. The Node binary is taken
 # from $env:NODE_BIN, then from PATH.
@@ -9,6 +9,11 @@
 # Safety: processes are matched by command line, never by image name. On a box that also runs a large
 # local model in a process called something else, killing by name would take the model down.
 param([Parameter(Position = 0)][ValidateSet('start', 'stop', 'status', 'logs')][string]$Action = 'status')
+
+# Machine-specific overrides (NODE_BIN, non-default ports) go in scripts/local.ps1, which is gitignored.
+# Copy scripts/local.example.ps1 to scripts/local.ps1 and edit it. Nothing here hard-codes one box.
+$localScript = Join-Path $PSScriptRoot 'local.ps1'
+if (Test-Path $localScript) { . $localScript }
 
 $root  = Split-Path -Parent $PSScriptRoot
 $llbot = Join-Path $root 'vendor\llbot'

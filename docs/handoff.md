@@ -26,7 +26,8 @@
 node .bridge-test/harness.mjs                     # 43 项
 node tests/relay_test.mjs                         # 14 项（真本地模型）
 node tests/relay_handshake.mjs                    # 真签名事件打进 relay
-pwsh -File scripts/qq-stack.ps1 start|stop|status|logs
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/qq-stack.ps1 start|stop|status|logs
+# (this box has no `pwsh` on PATH, only Windows PowerShell 5.1; on PowerShell 7 `pwsh -File` works too)
 ```
 
 ---

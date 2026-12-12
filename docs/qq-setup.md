@@ -12,8 +12,11 @@ Pick one at a time. Running both on the same account makes two replies to every 
 
 ## 1. Install the gateway
 
+If `node` is not on `PATH` on your machine, copy `scripts/local.example.ps1` to `scripts/local.ps1` and set
+`NODE_BIN`; every script in `scripts/` picks it up automatically.
+
 ```sh
-pwsh -File scripts/install-llbot.ps1                # or -Version v9.0.13 to pin
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-llbot.ps1                # or -Version v9.0.13 to pin
 ```
 
 It resolves the release through the GitHub API, downloads with `curl`, compares the local SHA-256 against
@@ -55,8 +58,8 @@ Never put the token on a command line: LLBot echoes its own argv into the log.
 ## 4. Start and log in
 
 ```sh
-pwsh -File scripts/qq-stack.ps1 start
-pwsh -File scripts/qq-stack.ps1 status
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/qq-stack.ps1 start
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/qq-stack.ps1 status
 ```
 
 Then open `http://127.0.0.1:3080`, set the WebUI password, install and trust **NTQQ 协议**, put in the

@@ -8,6 +8,7 @@ npm-debug.log*
 
 # Local configuration and secrets: keep the example files, not the real ones.
 qq-bot/relay.config.json
+scripts/local.ps1
 .env
 *.env
 !*.env.example

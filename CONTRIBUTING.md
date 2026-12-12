@@ -2,7 +2,7 @@
 
 ## Before you change anything
 
-Read `docs/handoff.md`. It records what has been measured on real hardware, with ✅ for "ran it myself"
+Read `docs/handoff.md` (this machine's operation log) and `docs/findings.md` (portable evidence). It records what has been measured on real hardware, with ✅ for "ran it myself"
 and ⚠ for "assumed". Do not re-derive the ✅ items; do not present a ⚠ item as fact.
 
 ## Repository layout is load-bearing

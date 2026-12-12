@@ -1,8 +1,8 @@
 # Install the QQ gateway (LuckyLilliaBot Desktop) into vendor/llbot, verifying it against the digest
 # GitHub reports for the release asset. This never starts anything.
 #
-#   pwsh -File scripts/install-llbot.ps1                     # latest release
-#   pwsh -File scripts/install-llbot.ps1 -Version v9.0.13    # pin a version
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-llbot.ps1
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-llbot.ps1 -Version v9.0.13
 #
 # Why curl: PowerShell's .NET stack fails the TLS handshake against objects.githubusercontent.com, the
 # host release downloads redirect to, while api.github.com works. curl (Schannel) handles both.

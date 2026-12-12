@@ -36,7 +36,9 @@ they cannot be renamed or moved without re-linking. See [CONTRIBUTING.md](CONTRI
 
 ## Requirements
 
-- Node.js ≥ 22.13 (the relay uses only built-in `fetch`, `node:crypto`, `node:http`).
+- Node.js ≥ 22.13 (the relay uses only built-in `fetch`, `node:crypto`, `node:http`). If it is not on
+  `PATH`, copy `scripts/local.example.ps1` to `scripts/local.ps1` and set `NODE_BIN` there; `local.ps1` is
+  gitignored so per-machine paths never land in the repository.
 - An OpenAI-compatible chat endpoint. Tested against a local llama.cpp-style server on
   `http://127.0.0.1:8080/v1`.
 - A OneBot 11 gateway that still ships releases. As of 2026-12 this means **LuckyLilliaBot** (formerly
@@ -48,13 +50,13 @@ they cannot be renamed or moved without re-linking. See [CONTRIBUTING.md](CONTRI
 
 ```sh
 # 1. install the gateway (download + SHA-256 check against GitHub's reported digest; starts nothing)
-pwsh -File scripts/install-llbot.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-llbot.ps1
 
 # 2. configure the relay: model id, prompt, allowlist
 cp qq-bot/relay.config.example.json qq-bot/relay.config.json   # then edit
 
 # 3. start both halves
-pwsh -File scripts/qq-stack.ps1 start
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/qq-stack.ps1 start
 
 # 4. give the gateway and the relay one shared token (reads ONEBOT_TOKEN / $DSH_HOME/.env, never prints it)
 node scripts/set-ob11-token.mjs
@@ -62,7 +64,7 @@ node scripts/set-ob11-token.mjs
 # 5. log a QQ account in at http://127.0.0.1:3080  <- requires a signing-service Auth Token
 ```
 
-`pwsh -File scripts/qq-stack.ps1 status` shows which ports are open and how much memory the stack costs.
+`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/qq-stack.ps1 status` shows which ports are open and how much memory the stack costs.
 Until a QQ account is logged in, the gateway's OneBot 11 HTTP server stays closed by design.
 
 ## Configuration
