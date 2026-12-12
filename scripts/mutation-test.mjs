@@ -40,6 +40,9 @@ const MUTATIONS = [
   { group: 'memory', file: 'qq-bot/core/memory.mjs', find: 'if (firstSensitive(normalized)', replace: 'if (false && firstSensitive(normalized)', note: 'secret-storage filter removed' },
   { group: 'telegram', file: 'qq-bot/adapters/telegram.mjs', find: 'if (!given) return false', replace: 'if (false) return false', note: 'missing webhook secret accepted' },
   { group: 'routes', file: 'qq-bot/core/routes.mjs', find: 'out.length < MAX_CANDIDATES', replace: 'true', note: 'candidate ceiling removed' },
+  { group: 'satori', file: 'qq-bot/adapters/satori.mjs', find: 'if (!channel || !sender) return null', replace: 'if (false) return null', note: 'address-less events accepted' },
+  { group: 'satori', file: 'qq-bot/adapters/satori.mjs', find: 'case \'quote\': onRefused(new Error(\'satori: quoting is not declared as supported by this adapter\')); break', replace: 'case \'quote\': out.push({ type: \'quote\', data: { id: part.id } }); break', note: 'an undeclared capability starts being sent' },
+  { group: 'satori', file: 'qq-bot/adapters/satori.mjs', find: '...(key ? { authorization: `Bearer ${key}` } : {})', replace: '', note: 'bearer auth dropped from satori calls' },
   { group: 'personas', file: 'qq-bot/core/personas.mjs', find: 'if (!isPersonaName(name))', replace: 'if (false)', note: 'persona name validation removed' },
 ]
 
@@ -47,7 +50,7 @@ const SUITES = {
   policy: 'tests/policy_test.mjs', outbound: 'tests/outbound_test.mjs', chunk: 'tests/relay_test.mjs',
   relay: 'tests/relay_test.mjs', adapter: 'tests/relay_test.mjs', commands: 'tests/relay_test.mjs',
   memory: 'tests/memory_test.mjs', schedule: 'tests/schedule_test.mjs', telegram: 'tests/telegram_test.mjs',
-  routes: 'tests/routes_test.mjs', personas: 'tests/personas_test.mjs',
+  routes: 'tests/routes_test.mjs', personas: 'tests/personas_test.mjs', satori: 'tests/satori_test.mjs',
 }
 
 const only = process.argv[2]

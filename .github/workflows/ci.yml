@@ -111,14 +111,19 @@ jobs:
           node tests/media_test.mjs
           node tests/speech_test.mjs
 
-      - name: Memory, scheduler and the second platform adapter (offline)
+      - name: Memory, scheduler and the platform adapters (offline)
         shell: bash
         run: |
           node tests/memory_test.mjs
           node tests/schedule_test.mjs
           node tests/telegram_test.mjs
-          # Telegram has 181 assertions against an injected fetch and has never round-tripped to the real
-          # Bot API from this repository; treat those tests as contract evidence, not service evidence.
+          node tests/satori_test.mjs
+          # Both adapters run against injected transports. Neither has round-tripped to a real Bot API or
+          # a real Satori server from this repository: treat the assertions as contract evidence only.
+
+      - name: Assertion-strength audit
+        shell: bash
+        run: node scripts/audit-assertions.mjs
 
       - name: Relay test suite (offline, mock gateway plus scripted model server)
         shell: bash
