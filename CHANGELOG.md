@@ -4,6 +4,35 @@ All notable changes to this repository. Dates are ISO 8601. The bridge follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and semantic versioning; the relay is versioned
 alongside it because the two share one test suite.
 
+## [1.6.0] - 2026-12-13
+
+### Added
+- **Vision and ASR are now on the reply path.** `vision.enabled` captions inbound images; `speech.enabled`
+  transcribes inbound voice messages. Both land in the prompt as **user content** (`[image: …]`,
+  `[voice transcript: …]`), never as system instructions, so the model can tell what it was told from what
+  the platform claims it saw.
+- Vision gets its own endpoint (`vision.baseURL` / `vision.model`) and falls back to the chat endpoint only
+  when unset. That is not decoration: measured with `model-x-ray`, the local chat engine rejects multimodal
+  content arrays outright, so a single-host vision setup fails at the transport level.
+- A misconfigured or down provider degrades instead of failing: the caption is missing, a warning is logged
+  with the reason, and the conversation continues. Three cases are pinned - provider unreachable, provider
+  enabled but unconfigured, and the feature switched off entirely with a voice message still arriving.
+
+### Fixed
+- The README row I had written an hour earlier claimed vision/TTS/ASR were "called by the relay" when they
+  were imported by nothing. It now says what is true, and the two states (wired / not wired) are separate
+  rows so the same sentence cannot quietly become false again.
+
+### Tests
+- 1005 checks across 13 suites (was 986).
+- Four mutants for the new wiring (images never captioned, captions computed then dropped from the prompt,
+  ASR invoked with no provider, catalogue check bypassed): all killed. One mutant survives - dropping the
+  `asrConfigured()` guard in `speech.transcribe`'s caller changes no observable behaviour, because the callee
+  answers "not configured" anyway. It is an equivalent mutant behind a deliberate second layer, named here
+  rather than deleted from the table.
+- Mutation kill rate 97% (31 of 32); `docs/quality.md` carries the same numbers, and
+  `npm run test:counts` fails the build when a document disagrees with a measurement.
+
 ## [1.5.0] - 2026-12-13
 
 ### Added

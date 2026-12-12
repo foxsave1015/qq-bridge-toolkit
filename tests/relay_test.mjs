@@ -448,6 +448,158 @@ console.log('\n22) the model name is verified against the endpoint, because a wr
   modelsOffered = ['test-model']
 }
 
+console.log('\n23) vision and ASR are on the reply path (they used to be unreachable)')
+{
+  const seenVision = []
+  const visionSrv = http.createServer((req, res) => {
+    const chunks = []
+    req.on('data', c => chunks.push(c))
+    req.on('end', () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+      seenVision.push(body)
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ choices: [{ message: { content: '一只橘猫趴在窗台上' } }], usage: { prompt_tokens: 700, completion_tokens: 8 } }))
+    })
+  })
+  await new Promise(r => visionSrv.listen(0, '127.0.0.1', r))
+  const asrCalls = []
+  const asrSrv = http.createServer((req, res) => {
+    const chunks = []
+    req.on('data', c => chunks.push(c))
+    req.on('end', () => {
+      asrCalls.push(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ text: '把周三的评审推迟到周五' }))
+    })
+  })
+  await new Promise(r => asrSrv.listen(0, '127.0.0.1', r))
+
+  const mediaRelay = relayModule.createRelay({
+    config: {
+      ...config,
+      allowFrom: ['private:600'],
+      personaDir: path.join(tmp, 'p-media'),
+      vision: { enabled: true, baseURL: `http://127.0.0.1:${visionSrv.address().port}/v1`, model: 'vision-model', apiKey: '', apiKeyEnv: '', timeoutMs: 6000 },
+      speech: { enabled: true, asr: { type: 'http', url: `http://127.0.0.1:${asrSrv.address().port}/asr`, model: 'asr-model', timeoutMs: 6000 } },
+      llm: { ...config.llm, baseURL: `http://127.0.0.1:${llm.address().port}/v1`, model: 'test-model', apiKey: '', apiKeyEnv: '', retries: 0, timeoutMs: 8000 },
+    },
+    token: TOKEN,
+    log: quiet,
+  })
+  const mediaServer = await new Promise(resolve => { const s = http.createServer(mediaRelay.handle); s.listen(0, '127.0.0.1', () => resolve(s)) })
+  const before = llmCalls.length
+  const mediaBody = JSON.stringify({
+    post_type: 'message', message_type: 'private', user_id: 600, message_id: 95001,
+    message: [
+      { type: 'text', data: { text: '这是什么' } },
+      { type: 'image', data: { url: 'https://example.com/cat.png' } },
+      { type: 'record', data: { url: 'https://example.com/voice.amr' } },
+    ],
+  })
+  await fetch(`http://127.0.0.1:${mediaServer.address().port}/onebot`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-signature': sign(mediaBody) }, body: mediaBody })
+  for (let i = 0; i < 60 && llmCalls.length === before; i += 1) await wait(50)
+
+  const prompt = JSON.stringify(llmCalls.at(-1) ?? {})
+  const userTurn = String((llmCalls.at(-1)?.messages ?? []).filter(m => m.role === 'user').at(-1)?.content ?? '')
+  check('the vision caption reached the chat prompt', /一只橘猫趴在窗台上/.test(prompt), prompt.slice(0, 300))
+  check('the ASR transcript reached the chat prompt', /把周三的评审推迟到周五/.test(prompt), prompt.slice(0, 300))
+  check('both media notes arrived as user content, not as system instructions', /\[image: 一只橘猫趴在窗台上\]/.test(userTurn) && /\[voice transcript: 把周三的评审推迟到周五\]/.test(userTurn), userTurn.slice(0, 260))
+  check('the vision endpoint really received an image_url part', seenVision.some(b => JSON.stringify(b.messages).includes('image_url')), JSON.stringify(seenVision[0]?.messages ?? []).slice(0, 240))
+  check('the vision request named a vision model, not the chat model', seenVision[0]?.model === 'vision-model', seenVision[0]?.model)
+  check('the asr endpoint was called with the audio url', asrCalls.some(c => String(c.url ?? '').includes('voice.amr')), JSON.stringify(asrCalls))
+  check('stats report both as configured', mediaRelay.stats().vision.enabled === true && mediaRelay.stats().speech.enabled === true, JSON.stringify([mediaRelay.stats().vision, mediaRelay.stats().speech]))
+
+  // a dead vision endpoint must cost a caption, not the answer
+  seenVision.length = 0
+  // settle the previous turn first: reading llmCalls.at(-1) without that would inspect the media relay's
+  // successful call (which does carry a caption) and make the assertion below meaningless
+  await wait(400)
+  // declared before createRelay on purpose: the relay logs route warnings during construction, so a logger
+  // defined after it would close over an uninitialised binding
+  const warns = []
+  const brokenRelay = relayModule.createRelay({
+    config: {
+      ...config,
+      allowFrom: ['private:601'],
+      personaDir: path.join(tmp, 'p-broken'),
+      vision: { enabled: true, baseURL: 'http://127.0.0.1:9/v1', model: 'vision-model', apiKey: '', apiKeyEnv: '', timeoutMs: 2500 },
+      llm: { ...config.llm, baseURL: `http://127.0.0.1:${llm.address().port}/v1`, model: 'test-model', apiKey: '', apiKeyEnv: '', retries: 0, timeoutMs: 8000 },
+    },
+    token: TOKEN,
+    log: { log: () => {}, info: () => {}, warn: m => warns.push(String(m)), error: m => warns.push(String(m)), debug: () => {}, level: () => 'info', levels: [], tail: () => [], setLevel () {} },
+  })
+  const brokenServer = await new Promise(resolve => { const s = http.createServer(brokenRelay.handle); s.listen(0, '127.0.0.1', () => resolve(s)) })
+  const beforeBroken = llmCalls.length
+  const brokenBody = JSON.stringify({ post_type: 'message', message_type: 'private', user_id: 601, message_id: 95002, message: [{ type: 'text', data: { text: '图里是什么' } }, { type: 'image', data: { url: 'https://example.com/x.png' } }] })
+  await fetch(`http://127.0.0.1:${brokenServer.address().port}/onebot`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-signature': sign(brokenBody) }, body: brokenBody })
+  for (let i = 0; i < 60 && llmCalls.length === beforeBroken; i += 1) await wait(50)
+  check('a down vision endpoint still produces a model call', llmCalls.length > beforeBroken, `calls ${beforeBroken} -> ${llmCalls.length}`)
+  check('and the failure is logged, not swallowed', warns.some(w => w.includes('image not described')), JSON.stringify(warns.slice(-3)))
+  const brokenPrompt = JSON.stringify(llmCalls.at(-1) ?? {})
+  const brokenUserTurn = String((llmCalls.at(-1)?.messages ?? []).filter(m => m.role === 'user').at(-1)?.content ?? '')
+  check('the call under inspection is the failing turn', /图里是什么/.test(brokenPrompt), brokenPrompt.slice(0, 200))
+  // scoped to the user turn on purpose: the persona system prompt legitimately contains the literal [image:
+  // directive syntax, which made a whole-prompt regex pass for the wrong reason
+  check('and no caption is injected when vision is down', !/\[image:/.test(brokenUserTurn), brokenUserTurn.slice(0, 240))
+
+  // speech enabled but no ASR provider: the commonest misconfiguration, and it must degrade to a plain
+  // text answer rather than crashing inside describeMedia and never replying at all
+  const misWarns = []
+  const misRelay = relayModule.createRelay({
+    config: {
+      ...config,
+      allowFrom: ['private:602'],
+      personaDir: path.join(tmp, 'p-mis'),
+      speech: { enabled: true },
+      llm: { ...config.llm, baseURL: `http://127.0.0.1:${llm.address().port}/v1`, model: 'test-model', apiKey: '', apiKeyEnv: '', retries: 0, timeoutMs: 8000 },
+    },
+    token: TOKEN,
+    log: { log: () => {}, info: () => {}, warn: m => misWarns.push(String(m)), error: m => misWarns.push(String(m)), debug: () => {}, level: () => 'info', levels: [], tail: () => [], setLevel () {} },
+  })
+  const misServer = await new Promise(resolve => { const s = http.createServer(misRelay.handle); s.listen(0, '127.0.0.1', () => resolve(s)) })
+  await wait(400)
+  const beforeMis = llmCalls.length
+  const misBody = JSON.stringify({ post_type: 'message', message_type: 'private', user_id: 602, message_id: 95003, message: [{ type: 'text', data: { text: '刚才说啥了' } }, { type: 'record', data: { url: 'https://example.com/a.amr' } }] })
+  await fetch(`http://127.0.0.1:${misServer.address().port}/onebot`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-signature': sign(misBody) }, body: misBody })
+  for (let i = 0; i < 60 && llmCalls.length === beforeMis; i += 1) await wait(50)
+  check('a voice message with no ASR provider still gets answered', llmCalls.length > beforeMis, `calls ${beforeMis} -> ${llmCalls.length}`)
+  const misTurn = String((llmCalls.at(-1)?.messages ?? []).filter(m => m.role === 'user').at(-1)?.content ?? '')
+  check('and no transcript placeholder is invented into the prompt', !/\[voice transcript:/.test(misTurn), misTurn.slice(0, 200))
+  check('the misconfiguration is not fatal to the relay process', misRelay.stats().speech.enabled === true, JSON.stringify(misRelay.stats().speech))
+  misServer.close()
+
+  // speech switched off entirely (speech === null): a voice message must still be answered, and the guard
+  // that skips the provider is the only thing standing between this path and a TypeError on null
+  const offWarns = []
+  const offSpeechRelay = relayModule.createRelay({
+    config: {
+      ...config,
+      allowFrom: ['private:603'],
+      personaDir: path.join(tmp, 'p-offspeech'),
+      llm: { ...config.llm, baseURL: `http://127.0.0.1:${llm.address().port}/v1`, model: 'test-model', apiKey: '', apiKeyEnv: '', retries: 0, timeoutMs: 8000 },
+    },
+    token: TOKEN,
+    log: { log: () => {}, info: () => {}, warn: m => offWarns.push(String(m)), error: m => offWarns.push(String(m)), debug: () => {}, level: () => 'info', levels: [], tail: () => [], setLevel () {} },
+  })
+  check('speech is null, not merely unconfigured', offSpeechRelay.speech === null, typeof offSpeechRelay.speech)
+  const offSpeechServer = await new Promise(resolve => { const s = http.createServer(offSpeechRelay.handle); s.listen(0, '127.0.0.1', () => resolve(s)) })
+  await wait(400)
+  const beforeOff = llmCalls.length
+  const offBody = JSON.stringify({ post_type: 'message', message_type: 'private', user_id: 603, message_id: 95004, message: [{ type: 'text', data: { text: '这段语音说了什么' } }, { type: 'record', data: { url: 'https://example.com/b.amr' } }] })
+  await fetch(`http://127.0.0.1:${offSpeechServer.address().port}/onebot`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-signature': sign(offBody) }, body: offBody })
+  for (let i = 0; i < 60 && llmCalls.length === beforeOff; i += 1) await wait(50)
+  check('a voice message is answered with speech disabled', llmCalls.length > beforeOff, `calls ${beforeOff} -> ${llmCalls.length}`)
+  const offTurn = String((llmCalls.at(-1)?.messages ?? []).filter(m => m.role === 'user').at(-1)?.content ?? '')
+  check('no transcript is invented, and the media marker says what happened', !/\[voice transcript:/.test(offTurn) && /voice/i.test(offTurn), offTurn.slice(0, 220))
+  check('nothing was logged as an internal error', !offWarns.some(w => /TypeError|Cannot read/.test(w)), JSON.stringify(offWarns.slice(-3)))
+  offSpeechServer.close()
+
+  const offRelay = relayModule.createRelay({ config: { ...config, personaDir: path.join(tmp, 'p-mediaoff') }, token: TOKEN, log: quiet })
+  check('vision and speech stay off unless asked for', offRelay.visionCfg === null && offRelay.speech === null, JSON.stringify([offRelay.stats().vision, offRelay.stats().speech]))
+
+  mediaServer.close(); brokenServer.close(); visionSrv.close(); asrSrv.close()
+}
+
 server.close(); gateway.close(); llm.close()
 
 if (process.argv.includes('--real')) {
