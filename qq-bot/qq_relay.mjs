@@ -270,7 +270,7 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
     await outbound(inbound, segments)
   }
 
-  function handle (req, res) {
+  async function handle (req, res) {
     const reply = (status, object) => {
       const text = JSON.stringify(object)
       res.writeHead(status, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(text) })
@@ -279,68 +279,73 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
     if (req.method !== 'POST') return reply(405, { error: 'POST only' })
     if (!token) return reply(503, { error: 'no token: set the tokenEnv variable or add it to the envFile' })
 
-    const rawChunks = []
+    // Async iteration works for a real IncomingMessage and for the iterator streams the tests and the
+    // demo feed it; the event-emitter form only worked for one of the three.
+    const chunks = []
     let size = 0
-    req.on('data', chunk => {
-      size += chunk.length
-      if (size > config.maxBodyBytes) { rawChunks.length = 0; reply(400, { error: 'body over the size cap' }); req.destroy(); return }
-      rawChunks.push(chunk)
-    })
-    req.on('end', () => {
-      if (size > config.maxBodyBytes) return
-      const raw = Buffer.concat(rawChunks)
-      if (!activeAdapter.verifyWebhook?.(raw, req.headers)) return reply(401, { error: 'bad token' })
-
-      let event
-      try { event = JSON.parse(raw.toString('utf8')) } catch { return reply(400, { error: 'expected a JSON body' }) }
-      if (!event || typeof event !== 'object') return reply(400, { error: 'expected a JSON object' })
-      reply(200, {})
-
-      const inbound = activeAdapter.parse(event, { selfUin: wakeGate.selfUin() })
-      if (!inbound) return
-      const chatKey = activeAdapter.name === 'onebot11'
-        ? `${inbound.chat.kind}:${inbound.chat.id}`
-        : `${inbound.platform}:${inbound.chat.kind}:${inbound.chat.id}`
-      // One key everywhere: history files, allowlist, wake buffer and rate buckets must agree, otherwise
-      // the same chat silently gets two identities.
-      inbound.chatKey = chatKey
-      if (!inbound.text) return
-
-      const matched = registry.match(inbound.text)
-      if (!allowFrom.has(chatKey) && !(matched?.entry && matched.entry.permission === 'anyone')) {
-        logger.info(`relay: ignored message from ${chatKey} (not in allowFrom)`)
-        return
+    let overflow = false
+    try {
+      for await (const chunk of req) {
+        size += chunk.length
+        if (size > config.maxBodyBytes) { overflow = true; chunks.length = 0; break }
+        chunks.push(chunk)
       }
-      if (matched) {
-        queue = queue.then(async () => {
-          const result = await commands.run(inbound, chatKey)
-          if (result?.reply) await outbound(inbound, [{ type: 'text', data: { text: result.reply } }])
-        }).catch(error => logger.error(`relay: ${error.message}`))
-        return
-      }
+    } catch (error) {
+      return reply(400, { error: `request body could not be read: ${error.message}` })
+    }
+    if (overflow) return reply(400, { error: 'body over the size cap' })
+    const raw = Buffer.concat(chunks)
+    if (!activeAdapter.verifyWebhook?.(raw, req.headers)) return reply(401, { error: 'bad token' })
 
-      const decision = wakeGate.decide(inbound, { text: inbound.text, senderKey: chatKey })
-      if (!decision.wake) {
-        state.usage.skipped += 1
-        if (decision.reason !== 'duplicate' && decision.reason !== 'self') logger.info(`relay: ${chatKey} not woken (${decision.reason}), recorded instead`)
-        return
-      }
-      const allowance = limiter.check(chatKey)
-      if (!allowance.allowed) {
-        state.usage.limited += 1
-        logger.warn(`relay: rate limited ${chatKey} (${allowance.reason}, retry in ${Math.round((allowance.retryAfterMs ?? 0) / 1000)}s)`)
-        return
-      }
+    let event
+    try { event = JSON.parse(raw.toString('utf8')) } catch { return reply(400, { error: 'expected a JSON body' }) }
+    if (!event || typeof event !== 'object') return reply(400, { error: 'expected a JSON object' })
+    reply(200, {})
 
-      if (busy.has(chatKey)) logger.info(`relay: ${chatKey} still busy, this message waits its turn`)
-      busy.add(chatKey)
+    const inbound = activeAdapter.parse(event, { selfUin: wakeGate.selfUin() })
+    if (!inbound) return
+    const chatKey = activeAdapter.name === 'onebot11'
+      ? `${inbound.chat.kind}:${inbound.chat.id}`
+      : `${inbound.platform}:${inbound.chat.kind}:${inbound.chat.id}`
+    // One key everywhere: history files, allowlist, wake buffer and rate buckets must agree, otherwise
+    // the same chat silently gets two identities.
+    inbound.chatKey = chatKey
+    if (!inbound.text) return
 
-      const dispatch = batch => {
-        queue = queue.then(() => answer(inbound, batch, decision.context)).catch(error => logger.error(`relay: ${error.message}`))
-      }
-      if (debounceMs > 0) debouncer.add(chatKey, inbound, batch => { busy.delete(chatKey); dispatch(batch) })
-      else { busy.delete(chatKey); dispatch([inbound]) }
-    })
+    const matched = registry.match(inbound.text)
+    if (!allowFrom.has(chatKey) && !(matched?.entry && matched.entry.permission === 'anyone')) {
+      logger.info(`relay: ignored message from ${chatKey} (not in allowFrom)`)
+      return
+    }
+    if (matched) {
+      queue = queue.then(async () => {
+        const result = await commands.run(inbound, chatKey)
+        if (result?.reply) await outbound(inbound, [{ type: 'text', data: { text: result.reply } }])
+      }).catch(error => logger.error(`relay: ${error.message}`))
+      return
+    }
+
+    const decision = wakeGate.decide(inbound, { text: inbound.text, senderKey: chatKey })
+    if (!decision.wake) {
+      state.usage.skipped += 1
+      if (decision.reason !== 'duplicate' && decision.reason !== 'self') logger.info(`relay: ${chatKey} not woken (${decision.reason}), recorded instead`)
+      return
+    }
+    const allowance = limiter.check(chatKey)
+    if (!allowance.allowed) {
+      state.usage.limited += 1
+      logger.warn(`relay: rate limited ${chatKey} (${allowance.reason}, retry in ${Math.round((allowance.retryAfterMs ?? 0) / 1000)}s)`)
+      return
+    }
+
+    if (busy.has(chatKey)) logger.info(`relay: ${chatKey} still busy, this message waits its turn`)
+    busy.add(chatKey)
+
+    const dispatch = batch => {
+      queue = queue.then(() => answer(inbound, batch, decision.context)).catch(error => logger.error(`relay: ${error.message}`))
+    }
+    if (debounceMs > 0) debouncer.add(chatKey, inbound, batch => { busy.delete(chatKey); dispatch(batch) })
+    else { busy.delete(chatKey); dispatch([inbound]) }
   }
 
   return {
