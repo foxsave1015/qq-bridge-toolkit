@@ -20,7 +20,7 @@ Everything here is local-first: the model endpoint, the transcripts, and the tok
 
 | Piece | State |
 |---|---|
-| `qq-bot/qq_relay.mjs` — DSH-free relay | working; 980 offline Node checks across 13 suites in this repository, plus 169 Python checks in the separate [bilibili-toolkit](https://github.com/foxsave1015/bilibili-toolkit) |
+| `qq-bot/qq_relay.mjs` — DSH-free relay | working; 980 offline Node checks across 13 suites in this repository, plus 250 Python tests in the separate [bilibili-toolkit](https://github.com/foxsave1015/bilibili-toolkit) |
 | rich replies (image / sticker / quote / mention / voice / video / file) | works; confined by a media-root whitelist, 36 parser checks |
 | platform adapter layer | works; `qq-bot/core/bus.mjs` defines the contract and enforces declared capabilities, `adapters/onebot11.mjs` (QQ) and `adapters/telegram.mjs` (181 offline checks) implement it. The Telegram adapter has **never round-tripped to the real Bot API** from this repo — its tests are contract evidence, not service evidence |
 | per-chat personas, model routing, long-term memory, scheduler, vision/TTS/ASR providers | implemented, covered offline, and called by the relay (personas 64, routes 44, memory 115, schedule 174, media 73, speech 67); every external service path stays unverified until you configure one |
