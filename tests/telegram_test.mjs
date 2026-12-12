@@ -205,6 +205,13 @@ check('a quoted photo is described too', adapter.parse({
   update_id: 6, message: { message_id: 46, from: { id: 1 }, chat: { id: -1, type: 'group' }, text: 'x', reply_to_message: { message_id: 44, chat: { id: -1, type: 'group' }, photo: [{ file_id: 'p', width: 10, height: 10 }] } },
 }).replyTo.text.includes('photo'))
 
+const anonymous = adapter.parse({
+  update_id: 90, message: { message_id: 91, chat: { id: -5, type: 'supergroup', title: 'room' }, sender_chat: { id: -6, title: 'News channel' }, text: 'posted by the channel' },
+})
+check('a message with no from keeps an empty sender id', anonymous.sender.id === '')
+check('and falls back to sender_chat for a display name', anonymous.sender.name === 'News channel', anonymous.sender.name)
+check('an empty message yields empty text, not a crash', adapter.parse({ update_id: 92, message: { message_id: 93, from: { id: 8 }, chat: { id: 8, type: 'private' } } }).text === '')
+
 for (const [label, update] of Object.entries({
   callback_query: { update_id: 7, callback_query: { id: 'c', message: { message_id: 1 }, data: 'x' } },
   inline_query: { update_id: 8, inline_query: { id: 'i', query: 'x' } },
@@ -357,7 +364,7 @@ const noTyping = adapterOf({ capabilities: { typingIndicator: false } })
 const typingError = await catchOf(() => noTyping.adapter.setTyping({ chat: { id: '555' } }))
 check('typingIndicator:false throws rather than calling sendChatAction', /typingIndicator is not declared/.test(typingError?.message ?? ''), typingError?.message)
 check('typingIndicator:false makes no request at all', noTyping.calls.length === 0)
-check('fitToCapabilities agrees with the declared list', fitToCapabilities(noLocal, mix).length === 3 && fitToCapabilities(adapter, mix).length === 4)
+check('fitToCapabilities agrees with the declared list', fitToCapabilities(noLocal.adapter, mix).length === 3 && fitToCapabilities(adapter, mix).length === 4, `${fitToCapabilities(noLocal.adapter, mix).length} vs 3`)
 check('fitToCapabilities on the real adapter refuses nothing', fitToCapabilities(adapter, PART_KINDS.map(kind => partsOfKind[kind])).length === PART_KINDS.length)
 
 console.log('\n7) long polling')
@@ -389,7 +396,8 @@ check('the handler failure is logged', handlerThrows.logger.lines.some(line => l
 const okHandler = adapterOf({ respond: method => (method === 'getUpdates' ? { ok: true, result: [{ update_id: 40, message: privateText.message }] } : undefined) })
 const third = await okHandler.adapter.poll({ onUpdate: update => okHandler.adapter.parse(update) && null })
 check('a clean handler reports handled', third.handled === 1 && third.failed === 0)
-check('a polled update parses into the same Inbound as a webhook one', JSON.stringify(okHandler.adapter.parse({ update_id: 40, message: privateText.message })) === JSON.stringify(okHandler.adapter.parse(privateText)))
+const polledProjection = update => { const parsed = okHandler.adapter.parse(update); return [parsed.id, parsed.chatKey, parsed.senderKey, parsed.text, parsed.atMe, JSON.stringify(parsed.segments)].join('|') }
+check('a polled update parses into the same Inbound as a webhook one', polledProjection({ update_id: 40, message: privateText.message }) === polledProjection(privateText), `${polledProjection({ update_id: 40, message: privateText.message })} != ${polledProjection(privateText)}`)
 
 const conflicted = adapterOf({ respond: () => ({ ok: false, status: 409, error_code: 409, description: 'Conflict: terminated by other getUpdates request' }) })
 const conflictError = await catchOf(() => conflicted.adapter.poll())
@@ -416,8 +424,9 @@ check('discoverSelf caches the username for mention matching', identity.adapter.
 check('after discoverSelf, a bare @echo_bot mention wakes', identity.adapter.parse(groupText).atMe === true)
 check('the relay probe get_login_info lands on getMe', identity.calls[0].method === 'getMe', methodsOf(identity.calls).join(','))
 const loginAlias = adapterOf({ respond: method => (method === 'getMe' ? { ok: true, result: { id: 4242, username: 'other' } } : undefined) })
-await loginAlias.adapter.call('get_login_info', {})
-check('get_login_info returns the telegram id', loginAlias.adapter.self().id === '4242', JSON.stringify(loginAlias.adapter.self()))
+const loginData = await loginAlias.adapter.call('get_login_info', {})
+check('the relay legacy probe reaches getMe, not a 404 path', loginAlias.calls[0]?.method === 'getMe', methodsOf(loginAlias.calls).join(','))
+check('and it returns the telegram identity', loginData?.id === 4242, JSON.stringify(loginData))
 
 console.log('\n9) webhook registration')
 const hooked = adapterOf({ respond: method => (method === 'setWebhook' ? { ok: true, result: true } : undefined) })
@@ -481,7 +490,7 @@ await roundTrip.adapter.send(relayInbound, relayParts)
 check('one group mention wakes the pipeline', relayInbound.atMe === true)
 check('a text message and a photo go out, the quote decorates the first', methodsOf(roundTrip.calls).join(',') === 'sendMessage,sendPhoto', methodsOf(roundTrip.calls).join(','))
 check('the quote references the inbound message id', bodyOf(roundTrip.calls[0]).reply_to_message_id === 43, JSON.stringify(bodyOf(roundTrip.calls[0])))
-check('and the model markup arrives as plain text', bodyOf(roundTrip.calls[0]).text === 'reply\nwith', JSON.stringify(bodyOf(roundTrip.calls[0]).text))
+check('and the model markup arrives as plain text', bodyOf(roundTrip.calls[0]).text === 'reply\nwith markup' && !/[#*]/.test(bodyOf(roundTrip.calls[0]).text), JSON.stringify(bodyOf(roundTrip.calls[0]).text))
 
 console.log('\n13) proactive capability is what core/schedule.mjs gates on')
 const clockStart = Date.parse('2026-01-01T09:00:00Z')

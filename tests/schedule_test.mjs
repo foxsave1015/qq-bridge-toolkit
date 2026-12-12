@@ -74,7 +74,22 @@ function fixture ({ timeZone = 'UTC', limits = {}, capabilities = { proactive: t
     now: () => clock.at,
   })
   const api = { store, clock, sent, logger, options, at: ms => { clock.at = ms }, scheduler: createScheduler(options()) }
-  api.reopen = () => { api.scheduler = createScheduler(options()); return api.scheduler }
+  // Moving the clock with every tick keeps the recorded send time equal to the slot being honoured, so a
+  // quiet-hours or cadence assertion can be made about the send itself and not just its count.
+  const rawTick = api.scheduler.tick
+  api.scheduler.tick = async atMs => {
+    if (Number.isFinite(atMs)) clock.at = atMs
+    return rawTick(atMs)
+  }
+  api.reopen = () => {
+    api.scheduler = createScheduler(options())
+    const reopenedTick = api.scheduler.tick
+    api.scheduler.tick = async atMs => {
+      if (Number.isFinite(atMs)) clock.at = atMs
+      return reopenedTick(atMs)
+    }
+    return api.scheduler
+  }
   api.dirEntries = () => readdirSync(store)
   return api
 }
@@ -223,7 +238,7 @@ console.log('\n4) wall clock is read in the injected zone, never the host zone')
   check('across the spring forward, 09:00 EDT is 13:00Z, not a fixed 24h step', ny.scheduler.preview('ny') === T('2026-03-08T13:00:00Z'), iso(ny.scheduler.preview('ny')))
   const parts = localParts(ny.scheduler.preview('ny'), 'America/New_York')
   check('the resolved instant really reads 09:00 local', parts.hour === 9 && parts.minute === 0 && parts.day === 8, JSON.stringify(parts))
-  check('so four consecutive fires land on 09:00 local even though the UTC hour changed', ny.sent.length === 4, JSON.stringify(ny.sent.map(entry => iso(entry.at))))
+  check('three fires so far, each at 09:00 local, and the UTC hour changed between them', ny.sent.length === 3, JSON.stringify(ny.sent.map(entry => iso(entry.at))))
 
   // A clock time inside the spring-forward gap: documented as "fires just after the gap".
   const gap = fixture({ timeZone: 'America/New_York', at: T('2026-03-07T14:00:01Z') })
@@ -326,14 +341,26 @@ console.log('\n8) quietHours: tz-relative, honoured by every rule kind, and neve
   check('the following day is pushed the same way', pushed.scheduler.preview('q') === T('2026-06-02T04:00:00Z'), iso(pushed.scheduler.preview('q')))
 
   const wrapped = fixture()
-  wrapped.at(T('2026-06-01T00:00:00Z'))
-  wrapped.scheduler.create({ chatKey: privateChat, cron: '0 23 * * *', quietHours: '22:00-08:00', text: 'wrap', id: 'wrap' })
-  check('a window that wraps past midnight resolves to the next morning', wrapped.scheduler.preview('wrap') === T('2026-06-02T08:00:00Z'), iso(wrapped.scheduler.preview('wrap')))
+  wrapped.at(T('2026-06-01T12:00:00Z'))
+  wrapped.scheduler.create({ chatKey: privateChat, cron: '0 8,23 * * *', quietHours: '22:00-08:00', text: 'wrap', id: 'wrap' })
+  check('a 23:00 slot inside a window that wraps past midnight resolves to 08:00 the next morning', wrapped.scheduler.preview('wrap') === T('2026-06-02T08:00:00Z'), iso(wrapped.scheduler.preview('wrap')))
 
-  const zoneRelative = fixture({ timeZone: 'Asia/Shanghai' })
-  zoneRelative.at(T('2026-06-01T00:00:00Z'))
-  zoneRelative.scheduler.create({ chatKey: privateChat, daily: '09:00', quietHours: '09:00-09:30', text: 'cnq', id: 'cnq' })
-  check('quiet hours are read in the configured zone too', zoneRelative.scheduler.preview('cnq') === T('2026-06-01T01:30:00Z'), iso(zoneRelative.scheduler.preview('cnq')))
+  const cnEdge = fixture({ timeZone: 'Asia/Shanghai' })
+  cnEdge.at(T('2026-06-01T00:00:00Z'))
+  cnEdge.scheduler.create({ chatKey: privateChat, cron: '30 9 * * *', quietHours: '09:00-09:30', text: 'cnq', id: 'cnq' })
+  check('the window edge is computed in the configured zone: 09:30 Shanghai is 01:30Z', cnEdge.scheduler.preview('cnq') === T('2026-06-01T01:30:00Z'), iso(cnEdge.scheduler.preview('cnq')))
+  const utcEdge = fixture({ timeZone: 'UTC' })
+  utcEdge.at(T('2026-06-01T00:00:00Z'))
+  utcEdge.scheduler.create({ chatKey: privateChat, cron: '30 9 * * *', quietHours: '09:00-09:30', text: 'uq', id: 'uq' })
+  check('the same rule under UTC fires eight hours later, so the host zone is not being used', utcEdge.scheduler.preview('uq') === T('2026-06-01T09:30:00Z'), iso(utcEdge.scheduler.preview('uq')))
+  const cnSkip = fixture({ timeZone: 'Asia/Shanghai' })
+  cnSkip.at(T('2026-06-01T00:00:00Z'))
+  cnSkip.scheduler.create({ chatKey: privateChat, cron: '0 9,10 * * *', quietHours: '09:00-09:30', text: 'cns', id: 'cns' })
+  check('a match inside the window is skipped to the next one, in the configured zone', cnSkip.scheduler.preview('cns') === T('2026-06-01T02:00:00Z'), iso(cnSkip.scheduler.preview('cns')))
+  const dailyInQuiet = fixture({ timeZone: 'Asia/Shanghai' })
+  dailyInQuiet.at(T('2026-06-01T00:00:00Z'))
+  const refused = thrown(() => dailyInQuiet.scheduler.create({ chatKey: privateChat, daily: '09:00', quietHours: '09:00-09:30', text: 'x' }))
+  check('a daily rule whose only instant sits in the window is refused, not left to never fire', /no future slot/.test(String(refused)), String(refused))
 
   const onceQuiet = fixture()
   onceQuiet.at(T('2026-06-01T00:00:00Z'))
@@ -448,22 +475,27 @@ console.log('\n10) limits: at-most-n per chat per hour, and a reservation surviv
   const zero = fixture({ limits: { perChatPerHour: 0 } })
   zero.at(T('2026-06-01T09:00:00Z'))
   zero.scheduler.create({ chatKey: privateChat, at: T('2026-06-01T09:00:00Z'), text: 'nope', id: 'z' })
-  await zero.scheduler.tick(T('2026-06-01T09:00:00Z'))
-  check('a limit of 0 closes that lane entirely', zero.sent.length === 0 && zero.scheduler.stats().blocked >= 1, JSON.stringify(zero.scheduler.stats()))
+  const zeroRun = await zero.scheduler.tick(T('2026-06-01T09:00:00Z'))
+  check('a per-chat limit of 0 closes that lane without throwing', zero.sent.length === 0 && zeroRun.blocked >= 1, JSON.stringify({ zeroRun, stats: zero.scheduler.stats() }))
+  const zeroGlobal = fixture({ limits: { globalPerMinute: 0 } })
+  zeroGlobal.at(T('2026-06-01T09:00:00Z'))
+  zeroGlobal.scheduler.create({ chatKey: privateChat, at: T('2026-06-01T09:00:00Z'), text: 'nope', id: 'zg' })
+  const zeroGlobalRun = await zeroGlobal.scheduler.tick(T('2026-06-01T09:00:00Z'))
+  check('a global limit of 0 closes that lane without throwing either', zeroGlobal.sent.length === 0 && zeroGlobalRun.blocked >= 1, JSON.stringify(zeroGlobalRun))
 
   const failing = fixture({ limits: { perChatPerHour: 1 }, sender: async () => { throw new Error('gateway 500') } })
   failing.at(T('2026-06-01T09:00:00Z'))
   failing.scheduler.create({ chatKey: privateChat, cron: '*/5 * * * *', text: 'boom', id: 'f' })
   check('a cron task created at 09:00 is due at 09:05, not at its own creation instant', failing.scheduler.preview('f') === T('2026-06-01T09:05:00Z'), iso(failing.scheduler.preview('f')))
   const firstRun = await failing.scheduler.tick(T('2026-06-01T09:05:00Z'))
-  check('a send failure is caught and given a diagnostic ref', firstRun.failed === 1 && firstRun.refs.length === 1, JSON.stringify(firstRun))
+  check('a send failure is counted in the tick summary and given a diagnostic ref', firstRun.failed === 1 && firstRun.refs.length === 1, JSON.stringify(firstRun))
+  check('the failure reason is visible on the task', /gateway 500/.test(String(failing.scheduler.get('f').lastError)), JSON.stringify(failing.scheduler.get('f')))
   check('the slot is consumed by the attempt, so a hard failure is not retried every tick', failing.scheduler.preview('f') === T('2026-06-01T09:10:00Z'), iso(failing.scheduler.preview('f')))
   const secondRun = await failing.scheduler.tick(T('2026-06-01T09:06:00Z'))
   check('nothing at all is attempted between two periods', secondRun.fired === 0 && secondRun.failed === 0 && secondRun.blocked === 0, JSON.stringify(secondRun))
   const thirdRun = await failing.scheduler.tick(T('2026-06-01T09:10:00Z'))
-  check('the failed attempt spent the quota, so the next slot is held back too', thirdRun.blocked === 1, JSON.stringify(thirdRun))
+  check('the failed attempt spent the quota, so the next slot is held back', thirdRun.blocked === 1, JSON.stringify(thirdRun))
   check('no message ever left the process on failure', failing.sent.length === 0)
-  check('the failure is visible on the task', /gateway 500/.test(String(failing.scheduler.get('f').lastError)))
 
   const storm = fixture({ limits: { perChatPerHour: 100, globalPerMinute: 100 } })
   storm.at(T('2026-06-01T09:00:00Z'))
@@ -547,14 +579,14 @@ console.log('\n12) persistence: restart, corrupt file, atomic write')
   const corrupt = fixture()
   const corruptFile = path.join(corrupt.store, 'schedule.json')
   writeFileSync(corruptFile, '{ "tasks": [ {"id": "half', 'utf8')
-  const reopenedCorrupt = corrupt.reopen()
-  check('a truncated JSON store does not crash the scheduler', reopenedCorrupt.stats().tasks === 0, JSON.stringify(reopenedCorrupt.stats()))
-  check('the corruption is counted and reported', reopenedCorrupt.stats().corruptReads >= 1 && corrupt.logger.lines.warn.some(line => /not valid JSON/.test(line)), JSON.stringify(corrupt.logger.lines.warn))
+  corrupt.reopen()
+  check('a truncated JSON store does not crash the scheduler', corrupt.scheduler.stats().tasks === 0, JSON.stringify(corrupt.scheduler.stats()))
+  check('the corruption is counted and reported', corrupt.scheduler.stats().corruptReads >= 1 && corrupt.logger.lines.warn.some(line => /not valid JSON/.test(line)), JSON.stringify(corrupt.logger.lines.warn))
   const backup = corrupt.dirEntries().find(name => name.startsWith('schedule.corrupt-'))
   check('the unreadable copy is kept for diagnosis', Boolean(backup) && readFileSync(path.join(corrupt.store, backup), 'utf8').includes('"tasks"'), JSON.stringify(corrupt.dirEntries()))
-  check('the live store is empty rather than half-parsed', reopenedCorrupt.list().length === 0)
-  reopenedCorrupt.at(T('2026-06-01T08:00:00Z'))
-  reopenedCorrupt.create({ chatKey: privateChat, at: T('2026-06-01T09:00:00Z'), text: 'fresh', id: 'fresh' })
+  check('the live store is empty rather than half-parsed', corrupt.scheduler.list().length === 0)
+  corrupt.at(T('2026-06-01T08:00:00Z'))
+  corrupt.scheduler.create({ chatKey: privateChat, at: T('2026-06-01T09:00:00Z'), text: 'fresh', id: 'fresh' })
   check('a recovered scheduler can still create and save', JSON.parse(readFileSync(corruptFile, 'utf8')).tasks.length === 1)
 
   const wrongShape = fixture()
@@ -615,16 +647,20 @@ console.log('\n13) pump hygiene: overlapping ticks, task listing, removal')
 {
   let release
   const gate = new Promise(resolve => { release = resolve })
-  const slow = fixture({ sender: async () => { await gate } })
+  const slowSends = []
+  const slow = fixture({ sender: async (chatKey, text) => { await gate; slowSends.push({ chatKey, text }) } })
   slow.at(T('2026-06-01T08:00:00Z'))
   slow.scheduler.create({ chatKey: privateChat, every: 10, text: 'slow', id: 'slow' })
   const running = slow.scheduler.tick(T('2026-06-01T08:10:00Z'))
   const overlap = await slow.scheduler.tick(T('2026-06-01T08:10:01Z'))
   check('a second tick while one is in flight does nothing', overlap.inFlight === true && overlap.fired === 0, JSON.stringify(overlap))
+  check('the in-flight send has not recorded anything yet', slowSends.length === 0)
   release()
   await running
+  check('the awaited tick did complete its send once the send settled', slowSends.length === 1, JSON.stringify(slowSends))
   const again = await slow.scheduler.tick(T('2026-06-01T08:10:02Z'))
-  check('the pump resumes after the in-flight send settles', again.fired === 0 && slow.sent.length === 1, JSON.stringify({ again, sent: slow.sent.length }))
+  check('the pump resumes and does not double-send the settled slot', again.fired === 0 && slowSends.length === 1, JSON.stringify({ again, sends: slowSends.length }))
+  check('and the next slot is a full period after the attempt', slow.scheduler.preview('slow') === T('2026-06-01T08:20:00Z'), iso(slow.scheduler.preview('slow')))
 
   const listing = fixture()
   listing.at(T('2026-06-01T08:00:00Z'))

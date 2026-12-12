@@ -306,11 +306,13 @@ export function createScheduler ({
     pruneSends(at)
     if (Number.isFinite(perChatPerHour) && perChatPerHour >= 0) {
       const chat = sends.filter(entry => entry.chatKey === chatKey)
-      if (chat.length >= perChatPerHour) return { allowed: false, reason: `per-chat ${perChatPerHour}/hour`, freeAt: chat[0].at + HOUR_MS }
+      // A limit of 0 closes the lane, and then there is no recorded send to read freeAt from: `chat[0].at`
+      // threw a TypeError straight out of tick() and took the pump down on a documented config value.
+      if (chat.length >= perChatPerHour) return { allowed: false, reason: `per-chat ${perChatPerHour}/hour`, freeAt: (chat[0]?.at ?? at) + HOUR_MS }
     }
     if (Number.isFinite(globalPerMinute) && globalPerMinute >= 0) {
       const lastMinute = sends.filter(entry => entry.at > at - MINUTE_MS)
-      if (lastMinute.length >= globalPerMinute) return { allowed: false, reason: `global ${globalPerMinute}/minute`, freeAt: lastMinute[0].at + MINUTE_MS }
+      if (lastMinute.length >= globalPerMinute) return { allowed: false, reason: `global ${globalPerMinute}/minute`, freeAt: (lastMinute[0]?.at ?? at) + MINUTE_MS }
     }
     return { allowed: true }
   }
@@ -350,6 +352,11 @@ export function createScheduler ({
       task.enabled = task.enabled !== false
       task.cronSpec = null
       task.quiet = null
+      // describeSchedule() and publicTask() read the *text* fields, which a restored row only carries as
+      // `cron` / `quietHours`. Without this a restarted task displayed "at 1970-01-01" and lost its quiet
+      // window in a `/schedule list`, even though the rule itself still fired correctly.
+      task.cronText = String(task.cron ?? '')
+      task.quietText = String(task.quietHours ?? '')
       try {
         if (task.cron) task.cronSpec = parseCron(task.cron)
         else if (task.daily) { task.daily = String(task.daily); task.cronSpec = parseCron(cronFromDaily(task.daily)) }
@@ -573,6 +580,7 @@ export function createScheduler ({
         } else {
           task.failures += 1
           state.failed += 1
+          summary.failed += 1
           summary.refs.push(result.ref)
           task.lastError = result.error.message
         }

@@ -174,6 +174,11 @@ export function parseUpdate (update, { selfId = '', selfUsername = '' } = {}) {
   if (message.caption) segments.push({ type: 'text', data: { text: message.caption } })
 
   const replied = message.reply_to_message
+  // An anonymous group admin posts with sender_chat and no `from`; the chat is still allowlisted, so the
+  // message is kept, with the channel title as the display name instead of a blank sender.
+  const senderName = [asString(message.from?.first_name), asString(message.from?.last_name)].filter(Boolean).join(' ')
+    || asString(message.from?.username) || asString(message.from?.id)
+    || asString(message.sender_chat?.title) || asString(message.sender_chat?.username)
   return makeInbound({
     // Telegram message ids are only unique inside one chat. The relay's dedupe key already carries the
     // chat, and its quote path sends this value straight back as reply_to_message_id, so it stays raw.
@@ -182,7 +187,7 @@ export function parseUpdate (update, { selfId = '', selfUsername = '' } = {}) {
     chat: { kind, id: asString(message.chat?.id) },
     sender: {
       id: asString(message.from?.id),
-      name: [asString(message.from?.first_name), asString(message.from?.last_name)].filter(Boolean).join(' ') || asString(message.from?.username) || asString(message.from?.id),
+      name: senderName,
       // The Bot API never reports a chat owner here; ownership is the relay's own allowlist decision.
       isOwner: false,
     },

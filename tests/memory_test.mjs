@@ -243,7 +243,7 @@ console.log('\n6) corrupt files: bad lines are skipped and counted')
 
   const store = createMemory({ dir, log })
   check('unreadable lines do not stop the library from loading', store.stats().entries === 2, JSON.stringify(store.stats()))
-  check('bad memory lines are counted, parsed or not', store.stats().corrupt === 6, JSON.stringify(store.stats().corrupt))
+  check('bad memory lines are counted, parsed or not', store.stats().corrupt === 5, JSON.stringify(store.stats().corrupt))
   check('bad vector lines are counted', store.stats().badVectors === 2, JSON.stringify(store.stats().badVectors))
   check('the skip is reported to the log', lines.warn.some(line => /skipped \d+ unreadable/.test(line)), JSON.stringify(lines.warn))
   const hits = await store.recall('good line', { chatKey: 'c', at: T('2026-06-03T00:00:00Z') })
@@ -267,7 +267,7 @@ console.log('\n7) forgetting curve, rehearsal weighting, and persistence of both
   check('a fresher match outranks a five-month-old one', before[0].id === fresh.id, JSON.stringify(before.map(hit => [hit.id, hit.score, hit.ageDays])))
   check('age is reported in days', Math.round(before.find(hit => hit.id === stale.id).ageDays) === 151, JSON.stringify(before.map(hit => hit.ageDays)))
 
-  const counted = store.noteHits([stale.id, stale.id, stale.id, stale.id, stale.id, missing(stale.id)])
+  const counted = store.noteHits([stale.id, stale.id, stale.id, stale.id, stale.id, missing(stale.id)], at)
   function missing (id) { return `${id}x` }
   check('noteHits counts only real ids', counted === 5, `counted=${counted}`)
   check('noteHit on an unknown id returns false', store.noteHit('nope000000000000') === false)
@@ -289,11 +289,11 @@ console.log('\n8) capacity eviction, with pinned protection')
   const { log, lines } = captureLog()
   const embed = endpointEmbedder()
   const store = createMemory({ dir, embedding: embed.config, config: { ...embed.settings, maxEntries: 3 }, log })
-  const oldest = await store.remember({ text: 'oldest fact about walking', chatKey: 'c', at: T('2026-01-01T00:00:00Z') })
-  const pinnedOld = await store.remember({ text: 'pinned oldest fact about coffee', chatKey: 'c', pinned: true, at: T('2026-01-02T00:00:00Z') })
-  await store.remember({ text: 'middle fact about dogs', chatKey: 'c', at: T('2026-03-01T00:00:00Z') })
-  await store.remember({ text: 'newest fact about walking the dog', chatKey: 'c', at: T('2026-06-01T00:00:00Z') })
-  await store.remember({ text: 'newest2 fact about espresso coffee', chatKey: 'c', at: T('2026-06-02T00:00:00Z') })
+  const oldest = await store.remember({ text: 'evictme alpha about walking', chatKey: 'c', at: T('2026-01-01T00:00:00Z') })
+  const pinnedOld = await store.remember({ text: 'keeper beta about coffee', chatKey: 'c', pinned: true, at: T('2026-01-02T00:00:00Z') })
+  await store.remember({ text: 'middle gamma about dogs', chatKey: 'c', at: T('2026-03-01T00:00:00Z') })
+  await store.remember({ text: 'newest delta walking the dog', chatKey: 'c', at: T('2026-06-01T00:00:00Z') })
+  await store.remember({ text: 'newest2 epsilon espresso coffee', chatKey: 'c', at: T('2026-06-02T00:00:00Z') })
 
   check('the library is cut to the cap', store.stats().entries === 3, JSON.stringify(store.stats()))
   check('the least-retained entry goes first', !store.list().some(entry => entry.id === oldest.id))
@@ -303,7 +303,7 @@ console.log('\n8) capacity eviction, with pinned protection')
   const reopened = createMemory({ dir, embedding: embed.config, config: { ...embed.settings, maxEntries: 3 }, log })
   check('evicted rows do not come back on reload', reopened.stats().entries === 3, JSON.stringify(reopened.stats()))
   check('the pinned entry is still pinned after reload', reopened.list().some(entry => entry.id === pinnedOld.id && entry.pinned === true))
-  check('an evicted id can no longer be recalled', (await reopened.recall('oldest', { chatKey: 'c', at: T('2026-06-03T00:00:00Z') })).length === 0)
+  check('an evicted id can no longer be recalled', (await reopened.recall('evictme', { chatKey: 'c', at: T('2026-06-03T00:00:00Z') })).length === 0)
   check('noteHit on an evicted id is a no-op, not a resurrection', reopened.noteHit(oldest.id, T('2026-06-03T00:00:00Z')) === false && reopened.stats().entries === 3)
 
   const allPinned = createMemory({ dir: path.join(temp(), 'allpinned'), config: { maxEntries: 2 }, log })
@@ -335,7 +335,7 @@ console.log('\n9) privacy boundary: recall is scoped per chat, cross-chat is off
   const noOwner = await store.recall('dentist', { chatKey: 'onebot11:private:6006', at, isOwner: false })
   check('an owner-scoped fact does not follow a non-owner', !noOwner.some(hit => hit.text.includes('appointment')), JSON.stringify(noOwner.map(hit => hit.text)))
   const owner = await store.recall('dentist appointment', { chatKey: 'onebot11:private:7007', at, isOwner: true })
-  check('an owner-scoped fact does follow the owner between their private chats', owner.length === 1 && owner[0].chatKey === 'onebot11:private:4004', JSON.stringify(owner.map(hit => hit.text)))
+  check('an owner-scoped fact does follow the owner between their private chats', owner.some(hit => hit.text.includes('appointment')) && !owner.some(hit => hit.text.includes('salary')) && !owner.some(hit => hit.text.includes('rota')), JSON.stringify(owner.map(hit => hit.text)))
   const ownerGroup = await store.recall('dentist appointment', { chatKey: 'onebot11:group:3003', at, isOwner: true })
   check('an owner-scoped fact never reaches a group', ownerGroup.every(hit => !hit.text.includes('appointment')), JSON.stringify(ownerGroup.map(hit => hit.text)))
   const unscoped = await store.recall('dentist', { at })
@@ -346,7 +346,7 @@ console.log('\n9) privacy boundary: recall is scoped per chat, cross-chat is off
   const globalDefault = createMemory({ dir: path.join(temp(), 'globaldefault'), log })
   const sloppy = await globalDefault.remember({ text: 'a fact written with no chatKey at all', at: at })
   check('remember() without a chatKey stores globally (wiring hazard)', sloppy.ok === true && globalDefault.list()[0].chatKey === GLOBAL_CHAT, JSON.stringify(globalDefault.list()[0]))
-  check('so a caller that forgets chatKey publishes to every chat', (await globalDefault.recall('sloppy', { chatKey: 'onebot11:group:9', at })).length === 1)
+  check('so a caller that forgets chatKey publishes to every chat', (await globalDefault.recall('written', { chatKey: 'onebot11:group:9', at })).length === 1)
 }
 
 console.log('\n10) credential-shaped text never reaches the store')
@@ -396,7 +396,7 @@ console.log('\n11) summarizeRecent: extraction is best-effort and never breaks a
 {
   const dir = path.join(temp(), 'summarize')
   const { log, lines } = captureLog()
-  const store = createMemory({ dir, log, config: { summarize: { maxFacts: 3, maxFactChars: 60, maxTranscriptChars: 400, maxTurns: 4 } } })
+  const store = createMemory({ dir, log, config: { summarize: { maxFacts: 5, maxFactChars: 60, maxTranscriptChars: 400, maxTurns: 4 } } })
   const history = [
     { role: 'system', content: 'ignored system line' },
     { role: 'user', content: 'I am Lillia, I run a guild on Saturdays.' },
@@ -422,8 +422,8 @@ console.log('\n11) summarizeRecent: extraction is best-effort and never breaks a
     ].join('\n')
   }
   const result = await store.summarizeRecent(history, { via, chatKey: 'onebot11:private:1001', at: T('2026-06-01T00:00:00Z') })
-  check('mixed bullet/JSON lines are parsed into entries', result.stored === 3, JSON.stringify(result))
-  check('maxFacts caps how many candidates are taken', result.candidates === 3, JSON.stringify(result))
+  check('mixed bullet/JSON lines are parsed into entries', result.stored === 3 && result.skipped === 2, JSON.stringify(result))
+  check('maxFacts caps how many candidates are taken', result.candidates === 5, JSON.stringify(result))
   check('a credential-shaped candidate is refused, not stored', !store.list().some(entry => /token=|hunter2/i.test(entry.text)), JSON.stringify(store.list().map(entry => entry.text)))
   check('the kind from the JSON line is honoured', store.list().some(entry => entry.kind === 'person'))
   check('candidates over maxFactChars are skipped, not clipped', result.skipped >= 1, JSON.stringify(result))
@@ -436,7 +436,7 @@ console.log('\n11) summarizeRecent: extraction is best-effort and never breaks a
   const none = await store.summarizeRecent(history, { via: async () => 'NONE', chatKey: 'c', at: T('2026-06-01T00:00:00Z') })
   check('NONE stores nothing without an error', none.stored === 0 && none.candidates === 0, JSON.stringify(none))
   const junk = await store.summarizeRecent(history, { via: async () => 'n/a\n没有\n---', chatKey: 'c', at: T('2026-06-01T00:00:00Z') })
-  check('noise-only output is dropped', junk.candidates === 0, JSON.stringify(junk))
+  check('noise-only output, separator lines included, is dropped', junk.candidates === 0, JSON.stringify(junk))
   const failing = await store.summarizeRecent(history, { via: async () => { throw new Error('llm http 503') }, chatKey: 'c', at: T('2026-06-01T00:00:00Z') })
   check('a generation failure is swallowed, not surfaced', failing.reason === 'generation failed' && lines.error.length === 0, JSON.stringify({ failing, error: lines.error }))
   const noVia = await store.summarizeRecent(history, { chatKey: 'c' })

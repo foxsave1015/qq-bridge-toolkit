@@ -10,9 +10,10 @@ Everything here is local-first: the model endpoint, the transcripts, and the tok
 
 | Piece | State |
 |---|---|
-| `qq-bot/qq_relay.mjs` — DSH-free relay | working; 47 offline checks pass against a scripted model server, plus a measured round trip on a local 125B engine (~0.5 s) |
+| `qq-bot/qq_relay.mjs` — DSH-free relay | working; 51 offline checks, plus a measured round trip on a local 125B engine (~0.5 s) |
 | rich replies (image / sticker / quote / mention / voice / video / file) | works; confined by a media-root whitelist, 36 parser checks |
-| platform adapter layer (OneBot 11 now, a second adapter to prove the seam) | works; `qq-bot/core/bus.mjs` defines the contract, `adapters/onebot11.mjs` implements it, capabilities are declared and enforced, not guessed |
+| platform adapter layer | works; `qq-bot/core/bus.mjs` defines the contract and enforces declared capabilities, `adapters/onebot11.mjs` (QQ) and `adapters/telegram.mjs` (181 offline checks) implement it. The Telegram adapter has **never round-tripped to the real Bot API** from this repo — its tests are contract evidence, not service evidence |
+| per-chat personas, model routing, long-term memory, scheduler, vision/TTS/ASR providers | implemented and covered offline (personas 64, routes 41, memory 115, schedule 174, media 73, speech 67); every external service path stays unverified until you configure one |
 | wake policy, rate limits, burst merging | works; 46 checks in `tests/policy_test.mjs` — unaddressed group chatter costs nothing, a burst of three messages becomes one model call, repeated failures back off |
 | `dsh-onebot-bridge/` — Harness plugin | working, 44 checks pass; route confirmed live on a running Harness |
 | Gateway wiring to LuckyLilliaBot v9.0.13 | installed and configured, event signing verified against the gateway's own source |

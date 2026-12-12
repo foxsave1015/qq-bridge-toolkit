@@ -7,6 +7,20 @@ alongside it because the two share one test suite.
 ## [1.3.0] - 2026-12-12
 
 ### Added
+- **A second platform adapter** (`qq-bot/adapters/telegram.mjs`, 181 offline checks): webhook *and* long
+  polling, capability-declared sending, markdown degraded to plain text, and a credential audit proving the
+  bot token never reaches a log line, an error message, a query string or a request body. It has not been
+  exercised against the real Bot API — the tests are contract evidence, not service evidence.
+- **Long-term memory** (`core/memory.mjs`, 115 checks): JSONL store that survives a corrupt line, lexical
+  recall with Chinese bigram matching, optional embeddings that degrade to lexical on failure, time and hit
+  weighting, bounded eviction that spares pinned rows, cross-chat isolation off by default, and a
+  credential-shape filter that refuses to store secrets.
+- **Scheduler** (`core/schedule.mjs`, 174 checks): persistent jobs, quiet hours computed from an explicit
+  timezone rather than the host clock, bounded catch-up so a restart cannot spam a chat, and a hard gate on
+  `proactive` capability plus allowlisting.
+- **Vision, TTS and ASR providers** (`core/vision.mjs`, `core/speech.mjs`, `core/media.mjs`; 73 + 67 checks):
+  all opt-in, all silent when unconfigured, TTS restricted to model-authored text, and one content hash per
+  sticker so the same image is never captioned twice.
 - **Platform adapter layer** (`qq-bot/core/bus.mjs`): one normalized `Inbound` shape plus a capability list
   (`quote, mediaLocal, mediaUrl, editMessage, typingIndicator, proactive`) that is declared and enforced
   rather than assumed; `assertAdapter` and `fitToCapabilities` stop an adapter claiming a feature the

@@ -102,6 +102,24 @@ jobs:
         run: node tests/outbound_test.mjs
         # Proves the media-root confinement and segment building without any process at all.
 
+      - name: Policy, personas, routes, media and speech suites (all offline)
+        shell: bash
+        run: |
+          node tests/policy_test.mjs
+          node tests/personas_test.mjs
+          node tests/routes_test.mjs
+          node tests/media_test.mjs
+          node tests/speech_test.mjs
+
+      - name: Memory, scheduler and the second platform adapter (offline)
+        shell: bash
+        run: |
+          node tests/memory_test.mjs
+          node tests/schedule_test.mjs
+          node tests/telegram_test.mjs
+          # Telegram has 181 assertions against an injected fetch and has never round-tripped to the real
+          # Bot API from this repository; treat those tests as contract evidence, not service evidence.
+
       - name: Relay test suite (offline, mock gateway plus scripted model server)
         shell: bash
         run: node tests/relay_test.mjs
