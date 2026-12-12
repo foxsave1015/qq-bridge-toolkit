@@ -67,7 +67,9 @@ things; say which.
 
 ## 5. Credentials: files, never strings; and prove the redaction works
 
-- A suite wrote a cookie file **into the repository**, and `git add -A` staged it. Scratch files go in a
+- A suite wrote a cookie file **into the repository**, and `git add -A` staged it.
+- The same mistake recurred the same day, a different file: a helper script ran `git add -A` at the repository root and committed **its own driver and its commit-message temp file** onto `main` (bilibili-toolkit PR #10). The npm `files` whitelist kept them out of the tarball, but they reached the public tree.
+  The rule is therefore not "be careful with `git add -A`" but: never run `git add -A` from inside a script that itself lives in the repository. Stage named paths, or keep scratch files outside the tree, and make `.gitignore` refuse `*.tmp` and message temp files. Scratch files go in a
   unique temp dir with module teardown, and `.gitignore` backs that up.
 - Replacing only the name leaks the value: `out.replace("SESSDATA=", "SESSDATA=<redacted>")` produced
   `SESSDATA=<redacted>SESSDATA-VALUE-…`. Match the whole `name=value` pair, and also scrub the literal values
