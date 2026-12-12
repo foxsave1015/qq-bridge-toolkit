@@ -29,11 +29,12 @@ const PREFIX = 'qq-bridge-toolkit'
 const VERSION = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version
 
 // Directories that never belong in any package, at any depth.
-const SKIP_DIRS = new Set(['.git', 'node_modules', 'vendor', 'dist', 'sessions', '__pycache__', '.pytest_cache'])
+const SKIP_DIRS = new Set(['.git', 'node_modules', 'vendor', 'dist', 'sessions', '__pycache__', '.pytest_cache', 'QQNT'])
 
 // Names that must not appear in an archive, each with the reason a reviewer would care.
 const FORBIDDEN = [
   [/(^|\/)vendor\//, 'third-party gateway bytes'],
+  [/(^|\/)QQNT\//, 'the gateway downloaded a full QQ client next to the repo; it is not ours to redistribute'],
   [/(^|\/)node_modules\//, 'installed dependencies'],
   [/(^|\/)\.git(\/|$)/, 'git metadata'],
   [/(^|\/)dist\//, 'nested build output'],
@@ -46,6 +47,8 @@ const FORBIDDEN = [
   [/\.(log|bak)$/, 'logs and backups'],
   [/\.(pyc|pyo)$/, 'compiled Python bytecode (it embeds local paths)'],
   [/\.(tmp|swp)$/, 'editor scratch'],
+  // No native payloads, ever: this project distributes source and checksums, not anyone's client binary.
+  [/\.(exe|dll|so|dylib|node|jar|apk|msi)$/, 'executable or native module'],
   [/(^|\/)(\.DS_Store|Thumbs\.db)$/, 'OS noise'],
   [/^qq-bot-workspace\/(?!\.gitkeep$)/, 'agent scratch contents'],
   [/^\.bridge-test\/ws\//, 'harness scratch'],
@@ -415,6 +418,106 @@ const SETUP_MD = [
   '',
 ].join('\n')
 
+/** The 懒人包: same payload as lite, but the first thing a user reads is Chinese. */
+const EASY_SETUP_MD = [
+  '# 懒人包 · 上手向导',
+  '',
+  '这个压缩包是**最容易上手**的版本:里面是 relay 本体、连网关用的脚本和中文说明。',
+  '不含测试套件和 Harness 插件包(那些在 full 包和仓库里)。',
+  '',
+  '> ⚠️ 先看清风险:用第三方方式自动化**个人 QQ 号**违反腾讯用户协议,账号可能被限制或永久封禁。',
+  '> 请只用**小号**。本工具不内置、不打包、也不分发任何 QQ 客户端或签名服务。',
+  '> 完整声明见仓库里的 DISCLAIMER.md。',
+  '',
+  '## 你需要准备',
+  '',
+  '1. **Node.js 22.13 以上**(relay 只用 Node 自带能力,无需 npm install)。',
+  '2. **一个 QQ 小号**,以及它的登录方式:',
+  '   - 用 LuckyLilliaBot(原 LLOneBot,目前还在发版的网关)登录个人号**需要签名服务 Auth Token**;',
+  '   - 拿不到 Token 就只能走 QQ 官方机器人(需要开放平台 AppID,能力受限,协议是 Satori)。',
+  '3. **一个模型端点**:本机跑的(如 llama.cpp / Ollama / LM Studio)或云端 API(OpenAI 兼容即可)。',
+  '',
+  '## 三步跑起来',
+  '',
+  '### Windows',
+  '```powershell',
+  'powershell -NoProfile -ExecutionPolicy Bypass -File setup.ps1',
+  '# 或者直接指定,不交互:',
+  'powershell -NoProfile -ExecutionPolicy Bypass -File setup.ps1 --yes --model 你的模型名 --base-url http://127.0.0.1:8080/v1',
+  '```',
+  '',
+  '### Linux / macOS',
+  '```sh',
+  'sh setup.sh',
+  'sh setup.sh --yes --model 你的模型名 --base-url http://127.0.0.1:8080/v1',
+  '```',
+  '',
+  '向导会:检查 Node 版本 → 从模板生成 `qq-bot/relay.config.json` → 告诉你下一步做什么。',
+  '',
+  '### 先不连 QQ,60 秒看看它能不能跑',
+  '```sh',
+  'node scripts/demo.mjs --mock',
+  '```',
+  '这条不需要账号、不需要网关、也不需要模型:它用假模型和假网关把整条链路走一遍,',
+  '包括入站签名校验、唤醒判定、拆条、表情段和命令。**这一步通过就说明本包本身没问题**,',
+  '剩下的故障只可能出在网关、凭据或模型端点上。',
+  '',
+  '## 连上 QQ',
+  '',
+  '1. 装网关(校验下载哈希,别用搜索到的镜像):',
+  '   ```powershell',
+  '   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-llbot.ps1',
+  '   ```',
+  '2. 起 relay:',
+  '   ```sh',
+  '   node qq-bot/qq_relay.mjs --watch   # --watch 会把每一步实时打在控制台',
+  '   ```',
+  '3. 把网关和 relay 用同一个 token 连起来:',
+  '   ```sh',
+  '   node scripts/set-ob11-token.mjs   # token 只从环境变量或 .env 读,任何输出里都不会打印它',
+  '   ```',
+  '4. 打开网关控制台 `http://127.0.0.1:3080`,装并信任 NTQQ 协议,填 Auth Token,扫码登录小号。',
+  '5. 看状态:',
+  '   ```powershell',
+  '   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/qq-stack.ps1 status',
+  '   ```',
+  '   **登录之前 `onebot 3000: closed` 是正常现象** —— 网关在没有账号时不对外提供事件服务。',
+  '',
+  '## 白名单(默认谁都不理)',
+  '',
+  '默认 `allowFrom` 是空的,任何消息都会被忽略并在日志里打印出发送者 ID:',
+  '把日志里的 `private:你的QQ号` 抄进 `qq-bot/relay.config.json` 的 `allowFrom` 即可。',
+  '也可以让主人用 `/pair` 生成一次性配对码,陌生人在自己会话里 `/pair 码` 自助加入白名单。',
+  '',
+  '## 出问题先看这几条',
+  '',
+  '| 现象 | 原因 |',
+  '| --- | --- |',
+  '| `503` | token 没进环境:设 `ONEBOT_TOKEN`,或写进 `$DSH_HOME/.env` |',
+  '| `401` | 两边 token 不一致 |',
+  '| `405` | 网关用错了方法,必须是 POST |',
+  '| 回 `200 {}` 但没反应,日志说 ignored | 发送者不在 `allowFrom`(这是安全默认,不是 bug) |',
+  '| 日志出现 `send_msg ... failed (model already answered)` | 模型答了,发不出去:网关没登录或 3000 没监听 |',
+  '| 模型返回空正文 | 推理把 token 烧光了:设 `llm.reasoningEffort = "none"` |',
+  '| 完全不回,也没日志 | 消息段是 `data.text` 而不是 `text`(见 docs/findings.md) |',
+  '',
+  '更多排查:`docs/qq-setup.md`;实测事实与出处:`docs/findings.md`、`docs/quality.md`。',
+  '',
+  '## 这个包里有什么',
+  '',
+  '- `qq-bot/` — relay 本体:适配器(OneBot 11 / Satori / Telegram)、唤醒策略、限流去重、人格、路由、记忆、定时、表情、图片理解、语音',
+  '- `scripts/` — 网关安装(带哈希校验)、token 接线、进程管理、自检演示',
+  '- `docs/` — 上手、隐私、质量度量、实测发现',
+  '',
+  '## 还做不到的事(不是 bug)',
+  '',
+  '- **发 QQ 空间动态**:网关对外没有这个能力(已在 docs/findings.md 用扫描结果证明),除非改网关本身。',
+  '- **改已发出的消息、打字提示**:OneBot 11 没有这两个动作,所以长回复是拆成多条发,而不是编辑。',
+  '- **语音转写、图片理解**:是能力接口,要你自备并配置服务,没配就等于不启用。',
+].join('\n')
+
+const REQUIRED_EASY = ['SETUP.md', 'README.zh-CN.md', 'setup.ps1', 'setup.sh', '.env.example', 'qq-bot/qq_relay.mjs', 'scripts/install-llbot.ps1', 'docs/qq-setup.md']
+
 /** Entries the lite package adds on top of the copied files. If the repository already carries one of these
  *  names, its copy wins and the generated text is skipped - two sources of truth for .env.example is how
  *  documentation drifts. */
@@ -573,7 +676,7 @@ if (Number.isNaN(BUILD_STAMP.getTime())) {
   process.exit(1)
 }
 
-function buildPackage ({ file, entries, required, forbiddenExtra = [] }) {
+function buildPackage ({ file, entries, required, forbiddenExtra = [], maxBytes = 4 * 1024 * 1024, maxFiles = 400 }) {
   const names = entries.map(entry => entry.name)
   const problems = []
 
@@ -582,6 +685,13 @@ function buildPackage ({ file, entries, required, forbiddenExtra = [] }) {
     if (hits.length) problems.push(`forbidden (${reason}): ${hits.slice(0, 8).join(', ')}${hits.length > 8 ? ` +${hits.length - 8} more` : ''}`)
   }
   for (const need of required) if (!names.includes(need)) problems.push(`missing required entry: ${need}`)
+
+  // Size is a symptom, so check it directly: a package that suddenly weighs megabytes means a runtime
+  // directory (a QQ client, a gateway install, a model file) got swept into a release. The name filters are
+  // a list and lists go stale; this one does not.
+  const totalPayload = entries.reduce((sum, entry) => sum + entry.data.length, 0)
+  if (entries.length > maxFiles) problems.push(`too many files: ${entries.length} > ${maxFiles} - a runtime directory is being packaged`)
+  if (totalPayload > maxBytes) problems.push(`too much payload: ${totalPayload} bytes > ${maxBytes} - this project ships source and checksums, not binaries`)
 
   if (problems.length) {
     rmSync(file, { force: true })
@@ -638,6 +748,25 @@ buildPackage({
     [/qq_simulator\.mjs$/, 'bridge-route simulator in the lite package'],
     [/^qq-bot\/(media|stickers)\//, 'private image library in the lite package'],
     [/^scripts\/(build-release|push-github)\.\w+$/, 'maintainer-only script in the lite package'],
+  ],
+})
+
+const easyGenerated = GENERATED_LITE
+  .filter(([name]) => !kept.includes(name))
+  .map(([name, text, mode]) => ({ name, mode, data: Buffer.from(name.endsWith('.ps1') ? text.replace(/\r?\n/g, '\r\n') : text, 'utf8') }))
+  // The 懒人包 swaps the English first-read document for a Chinese one. Everything else is byte-identical to
+  // lite, so the two packages cannot drift apart in behaviour.
+  .map(entry => entry.name === 'SETUP.md' ? { ...entry, data: Buffer.from(EASY_SETUP_MD, 'utf8') } : entry)
+
+buildPackage({
+  file: path.join(DIST, `${PREFIX}-${VERSION}-easy.zip`),
+  entries: [...liteFiles(kept).map(read), ...easyGenerated].sort(byName),
+  required: REQUIRED_EASY,
+  forbiddenExtra: [
+    [/(^|\/)(tests|\.bridge-test|dsh-onebot-bridge|dsh-bilibili-toolkit|dsh-code-toolkit)\//, 'source-route content in the easy package'],
+    [/qq_simulator\.mjs$/, 'bridge-route simulator in the easy package'],
+    [/^qq-bot\/(media|stickers)\//, 'private image library in the easy package'],
+    [/^scripts\/(build-release|push-github)\.\w+$/, 'maintainer-only script in the easy package'],
   ],
 })
 
