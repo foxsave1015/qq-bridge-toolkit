@@ -27,6 +27,8 @@ import { compose, loadPersonas } from './core/personas.mjs'
 import { createRouter } from './core/routes.mjs'
 import { createMemory } from './core/memory.mjs'
 import { createScheduler } from './core/schedule.mjs'
+import { describeImage, resolveVisionConfig, visionConfigured } from './core/vision.mjs'
+import { createSpeech, resolveSpeechConfig } from './core/speech.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const DSH_HOME = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
@@ -57,6 +59,11 @@ const DEFAULTS = {
   // Proactive sends. Enabling this means the relay starts a timer that can message a chat with nobody having
   // asked, so it is opt-in and it reuses allowFrom as the destination gate.
   schedule: { enabled: false, tickMs: 60_000, timeZone: 'Asia/Shanghai', limits: { perChatPerHour: 2, globalPerMinute: 1 } },
+  // Image understanding and speech recognition are separate providers: a chat model that answers text well
+  // often rejects multimodal content arrays outright (measured, see docs/findings.md in model-x-ray), so
+  // vision gets its own endpoint and falls back to the chat endpoint only when it is not configured.
+  vision: { enabled: false },
+  speech: { enabled: false },
   capabilityNote: true,
   preferPlainText: true,
   replyOnError: false,
@@ -224,6 +231,8 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
     routes: router.stats?.() ?? { profiles: 0 },
     memory: memory ? { enabled: true, ...(memory.stats?.() ?? {}) } : { enabled: false },
     schedule: scheduler ? { enabled: true, ...(scheduler.stats?.() ?? {}) } : { enabled: false },
+    vision: visionCfg ? { enabled: true, endpoint: describeEndpoint(visionCfg) } : { enabled: Boolean(config.vision?.enabled), configured: false },
+    speech: speech ? { enabled: true, ...(speech.stats?.() ?? {}) } : { enabled: Boolean(config.speech?.enabled) },
   })
 
   // Memory and the scheduler are optional capabilities with the same degradation rule as personas: a bad
@@ -269,6 +278,31 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
     } catch (error) {
       logger.warn(`relay: scheduler disabled (${error.message})`)
       scheduler = null
+    }
+  }
+
+  // Vision and ASR were fully implemented and tested but had no call site, exactly like memory and the
+  // scheduler before them. They are optional here too: a missing provider, a down endpoint or an oversized
+  // file must add nothing to the prompt and must never stop the answer.
+  let visionCfg = null
+  if (config.vision?.enabled) {
+    visionCfg = resolveVisionConfig(config, config.llm)
+    if (!visionConfigured(visionCfg)) {
+      logger.warn('relay: vision enabled but not configured (set vision.baseURL and vision.model); image captions disabled')
+      visionCfg = null
+    } else {
+      logger.info(`relay: vision enabled via ${describeEndpoint(visionCfg)}`)
+    }
+  }
+  let speech = null
+  if (config.speech?.enabled) {
+    try {
+      const resolved = resolveSpeechConfig({ ...config.speech, mediaRoots: config.mediaRoots })
+      speech = createSpeech({ ...resolved, outDir: resolved.speechOutDir, log: logger })
+      logger.info(`relay: speech enabled (tts: ${speech.ttsConfigured() ? 'on' : 'off'}, asr: ${speech.asrConfigured() ? 'on' : 'off'})`)
+    } catch (error) {
+      logger.warn(`relay: speech disabled (${error.message})`)
+      speech = null
     }
   }
 
@@ -341,6 +375,36 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
     return sent
   }
 
+  /**
+   * Turn inbound image and voice segments into text the chat model can use.
+   * Returns note strings; every failure path yields a log line and no note, so a down provider costs a
+   * caption, never an answer.
+   */
+  async function describeMedia (inbound) {
+    const notes = []
+    for (const segment of inbound.segments ?? []) {
+      const type = segment?.type
+      const target = { url: String(segment?.data?.url ?? segment?.url ?? '').trim(), file: String(segment?.data?.file ?? segment?.file ?? '').trim() }
+      if (!target.url && !target.file) continue
+      if (type === 'image') {
+        if (!visionCfg) continue
+        const where = target.file ? { file: target.file } : { url: target.url }
+        const result = await describeImage(visionCfg, where, { log: logger, roots: config.mediaRoots })
+        if (result.available && result.text) notes.push(`[image: ${result.text}]`)
+        else logger.warn(`relay: image not described (${result.reason})`)
+        watch.model({ chat: inbound.chatKey, media: 'image', ok: result.available === true })
+      } else if (type === 'record' || type === 'voice') {
+        if (!speech?.asrConfigured()) continue
+        const where = target.file ? { file: target.file } : { url: target.url }
+        const result = await speech.transcribe(where)
+        if (result.available && result.text) notes.push(`[voice transcript: ${result.text}]`)
+        else logger.warn(`relay: voice not transcribed (${result.reason})`)
+        watch.model({ chat: inbound.chatKey, media: 'asr', ok: result.available === true })
+      }
+    }
+    return notes
+  }
+
   async function answer (inbound, batch, context = []) {
     const texts = (batch ?? [inbound]).map(item => item.text)
     const history = loadHistory(config, inbound.chatKey)
@@ -370,7 +434,9 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
       }
     }
 
-    messages.push(...history, { role: 'user', content: texts.length > 1 ? texts.join('\n') : texts[0] })
+    const mediaNotes = await describeMedia(inbound)
+    const userContent = [texts.length > 1 ? texts.join('\n') : texts[0], ...mediaNotes].filter(Boolean).join('\n')
+    messages.push(...history, { role: 'user', content: userContent })
 
     // Persona fields layer on top of the routed profile: routing decides the endpoint and key, the
     // persona decides voice and generation shape.
@@ -416,7 +482,7 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
     const wantQuote = parsed.flags.reply || config.quoteReplies === 'always' || (config.quoteReplies === 'group' && inbound.chat.kind === 'group')
     if (wantQuote && inbound.id) segments.unshift({ type: 'reply', data: { id: String(inbound.id) } })
 
-    history.push({ role: 'user', content: texts.length > 1 ? texts.join('\n') : texts[0] }, { role: 'assistant', content: completion.text })
+    history.push({ role: 'user', content: userContent }, { role: 'assistant', content: completion.text })
     saveHistory(config, inbound.chatKey, history)
     // Store after a successful answer: a failed generation should not leave a half-truth in long-term memory.
     // remember() refuses sensitive text and duplicates on its own, so this is best-effort by design.
@@ -555,6 +621,8 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
     watch,
     memory,
     scheduler,
+    visionCfg,
+    speech,
     allowFrom,
     state,
     debounceWindow: () => debounceMs,
