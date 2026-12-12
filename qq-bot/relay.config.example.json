@@ -1,10 +1,12 @@
 {
+  "platform": "onebot11",
   "listenHost": "127.0.0.1",
   "listenPort": 3200,
   "inboundPath": "/onebot",
   "onebotUrl": "http://127.0.0.1:3000",
   "tokenEnv": "ONEBOT_TOKEN",
   "allowFrom": [],
+  "ownerIds": [],
   "maxBodyBytes": 65536,
   "maxReplyChars": 600,
   "historyMax": 20,
@@ -15,6 +17,45 @@
   "capabilityNote": true,
   "preferPlainText": true,
   "replyOnError": false,
+  "modelProbe": true,
+  "logLevel": "info",
+  "debounceMs": 0,
+  "debounceMaxMs": 6000,
+  "rateLimit": {
+    "perChat": 30,
+    "perGlobal": 120,
+    "windowMs": 60000
+  },
+  "selfUin": "",
+  "nicknames": [],
+  "requireMention": true,
+  "atOnlyInGroup": false,
+  "wakeProbability": 0,
+  "listenDefaultMinutes": 5,
+  "watch": {
+    "enabled": false
+  },
+  "memory": {
+    "enabled": false,
+    "recallLimit": 4,
+    "promptChars": 900
+  },
+  "schedule": {
+    "enabled": false,
+    "tickMs": 60000,
+    "timeZone": "Asia/Shanghai",
+    "limits": {
+      "perChatPerHour": 2,
+      "globalPerMinute": 1
+    }
+  },
+  "vision": {
+    "enabled": false
+  },
+  "speech": {
+    "enabled": false
+  },
+  "routes": null,
   "llm": {
     "baseURL": "http://127.0.0.1:8080/v1",
     "model": "REPLACE-WITH-YOUR-MODEL-ID",

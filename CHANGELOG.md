@@ -4,6 +4,40 @@ All notable changes to this repository. Dates are ISO 8601. The bridge follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and semantic versioning; the relay is versioned
 alongside it because the two share one test suite.
 
+## [1.7.0] - 2026-12-13
+
+### Added
+- **`config.platform` now selects the adapter.** Until this it was read by nothing: the relay always built a
+  OneBot 11 adapter unless a caller injected one, so `platform: satori` in the config silently kept speaking
+  OneBot.
+  Valid names are `onebot11`, `satori`, `telegram`; anything else is a start-up error that lists them.
+- **Inbound transports other than HTTP work.** The pipeline behind the webhook was extracted into
+  `route(event)`, exposed as `relay.ingest(event)`, and `startStream()` drives adapters that push
+  (Satori WebSocket) or poll once per call (Telegram `getUpdates`, looped with backoff and a `stop()`).
+  One pipeline, so wake policy, allowlist, limiter and debouncer cannot differ per platform.
+- A webhook POST against a pushing transport answers **501 with an explanation** instead of 401 "bad token":
+  the old answer sent people hunting for a token mismatch that did not exist.
+- **`relay.config.example.json` is complete and pinned by a test.** It had drifted to about a third of the
+  real option surface: platform, memory, schedule, vision, speech, watch, modelProbe, rateLimit and the wake
+  knobs were all absent, so an operator reading the only shipped sample could not discover those features.
+  A new check asserts both directions: no example key the code ignores, and no non-path option missing from
+  the sample.
+
+### Fixed
+- The Telegram adapter factory used parameter names that do not exist (`tokenEnv` instead of `botTokenEnv`),
+  which would have produced an adapter with no credentials. Caught by reading the adapter's real signature
+  instead of writing the factory from memory.
+- A test asserted that `mediaRoots` should be absent from the sample config. It is present as an empty array
+  on purpose - empty means "no media allowed" - so the assertion was wrong and has been replaced with one
+  that states the actual intent.
+
+### Tests
+- 1034 checks across 13 suites (was 1005); `tests/relay_test.mjs` alone is now 133.
+- Five mutants for the new transport code — pipeline not fed from HTTP, subscribe branch dead, poll branch
+  dead, platform key ignored, 501 downgraded to 401 — all killed. Mutation kill rate 97% (34 of
+  35); the single survivor remains the equivalent mutant in the Telegram secret guard, named in
+  `docs/quality.md`.
+
 ## [1.6.0] - 2026-12-13
 
 ### Added
