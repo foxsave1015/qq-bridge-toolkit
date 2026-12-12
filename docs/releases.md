@@ -1,9 +1,10 @@
 # Release packages
 
-`node scripts/build-release.mjs` produces two archives in `dist/`, from the working tree, with no
+`node scripts/build-release.mjs` produces three archives in `dist/`, from the working tree, with no
 dependencies and no network access:
 
 ```
+qq-bridge-toolkit-<version>-easy.zip   懒人包: same payload as lite, Chinese first-read guide
 qq-bridge-toolkit-<version>-lite.zip
 qq-bridge-toolkit-<version>-full.zip
 SHA256SUMS.txt
@@ -13,33 +14,25 @@ SHA256SUMS.txt
 in `package.json` and `CHANGELOG.md` together, then rebuild - the script refuses to produce a package whose
 required files are missing, so a half-renamed tree fails loudly.
 
-## The difference between the two
+## What differs between the three
 
-| | lite | full |
-|---|---|---|
-| Audience | someone who just wants QQ <-> their model endpoint running | someone reading or changing the source |
-| `qq-bot/` relay (`qq_relay.mjs`, `llm.mjs`, `outbound.mjs`, `relay.config.example.json`) | yes | yes |
-| `scripts/` gateway install, stack control, token wiring, gateway probe | yes | yes |
-| `scripts/build-release.mjs`, `scripts/push-github.ps1` (maintainer-only) | no | yes |
-| `docs/qq-setup.md`, `docs/findings.md`, `docs/releases.md` | yes | yes |
-| `README.md`, `README.zh-CN.md`, `LICENSE`, `CHANGELOG.md` | yes | yes |
-| `SETUP.md`, `setup.ps1`, `setup.sh`, `scripts/setup-config.mjs`, `.env.example` | yes (generated) | no |
-| `tests/`, `.bridge-test/` (harnesses) | no | yes |
-| `dsh-onebot-bridge/`, `dsh-bilibili-toolkit/`, `dsh-code-toolkit/` (Harness bundles) | no | yes |
-| `.github/` CI, `Dockerfile`, `docker-compose.example.yml`, `package.json` | no | yes |
-| `qq-bot/qq_simulator.mjs` | no - it belongs to the Harness bridge route | yes |
+| | easy (懒人包) | lite | full |
+|---|---|---|---|
+| Audience | run it, read Chinese first | run it, read English first | verify or change the source |
+| `qq-bot/` relay, adapters, core modules | yes | yes | yes |
+| `scripts/` gateway install, stack control, token wiring, gateway probe | yes | yes | yes |
+| `scripts/build-release.mjs`, `scripts/push-github.ps1` (maintainer-only) | no | no | yes |
+| `docs/` setup, findings, privacy, quality, releases | yes | yes | yes |
+| `README.md` | yes | yes | yes |
+| `README.zh-CN.md` | yes | yes | yes |
+| `SETUP.md` (generated into the archive, never committed) | Chinese guide | English guide | not generated |
+| `DISCLAIMER.md`, `SUPPORT.md`, `LICENSE`, `CHANGELOG.md` | yes | yes | yes |
+| `tests/` and `.bridge-test/` | no | no | yes |
+| `dsh-onebot-bridge/`, `dsh-code-toolkit/` Harness bundles | no | no | yes |
+| `Dockerfile`, `docker-compose.example.yml`, `.env.example` | yes | yes | yes |
 
-The generated files exist only inside the lite archive; they are not committed, so they cannot drift from
-this script. If the repository itself already carries one of those names (`.env.example` today), that copy
-wins and the generated text is skipped - the build prints which. `setup.ps1` is written with CRLF to match
-`.gitattributes`.
-
-`setup.ps1` (Windows) and `setup.sh` (Linux/macOS) check Node >= 22.13, create
-`qq-bot/relay.config.json` from the example through `scripts/setup-config.mjs`, install the gateway on
-Windows, and start the relay in the foreground. Both run interactively with no arguments - Enter accepts the
-default shown in brackets - and both accept `--yes` plus `--model`, `--base-url`, `--port`, `--onebot-url`
-for an unattended run. The gateway step in `setup.sh` prints guidance instead of running
-`scripts/install-llbot.ps1`: that installer is PowerShell and has only ever been executed on Windows.
+The easy package is the lite payload with one substitution: `SETUP.md` is generated in Chinese instead of
+English. Nothing else differs, which is deliberate - two packages must not be able to drift in behaviour.
 
 ## What never goes into a package
 
@@ -85,6 +78,22 @@ sha256sum -c SHA256SUMS.txt
 # macOS
 shasum -a 256 -c SHA256SUMS.txt
 # Windows PowerShell
+## After building: check the archive against the documents it cites
+
+Every release package tells the reader to read `DISCLAIMER.md`. For one build it did not contain it: the
+whitelist in `liteFiles()` named only README/LICENSE/CHANGELOG at the root, so the pointer shipped without
+the file. `REQUIRED_LITE` and `REQUIRED_EASY` now list `DISCLAIMER.md` and `SUPPORT.md`, and the build refuses
+to publish when they are missing — verified by removing the whitelist entry and watching it fail.
+
+The general rule: a release is not "the files I intended", it is "the files the archive actually holds".
+Unpack it and check the paths your own instructions mention:
+
+```powershell
+Expand-Archive .\qq-bridge-toolkit-1.4.0-easy.zip -DestinationPath .\check
+Test-Path .\check\DISCLAIMER.md   # must be True
+Get-ChildItem .\check -Recurse -Include *.exe,*.dll,*.node   # must be empty
+```
+
 Get-FileHash .\qq-bridge-toolkit-1.2.1-lite.zip -Algorithm SHA256
 # Windows, any shell
 certutil -hashfile qq-bridge-toolkit-1.2.1-lite.zip SHA256
