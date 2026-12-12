@@ -1,8 +1,33 @@
 # 交接说明（QQ / B站 AI 工具）
 
-初版生成于 2026-12-12 07:40，更新于 08:40，**09:00 二次更新：方案改为 QQ 不走 DSH（新增 §4B，已实测跑通）**。带 ✅ 的是**在这一台机器上实测过**的（写清是谁跑的），带 ⚠ 的是未验证。
+初版生成于 2026-12-12 07:40，更新于 08:40，09:00 二次更新（方案改为 QQ 不走 DSH，见 §4B），**09:2x 三次更新：整个目录已按仓库标准重构并 `git init`（见 §0）**。带 ✅ 的是**在这一台机器上实测过**的（写清是谁跑的），带 ⚠ 的是未验证。这份文档是**本机操作日志**，不是通用手册；通用手册是 [qq-setup.md](qq-setup.md)，实测证据汇总在 [findings.md](findings.md)。
 
 > ⚠ 本轮最重要的更正：旧文档里"仍活跃：`TomyJan/SnowLuma`"是**错的**。SnowLuma 上游已被腾讯律师函打下架，GitHub 上剩下的全是第三方镜像。**唯一仍在发版的 OneBot 11 端是 LuckyLilliaBot（原 LLOneBot）**，而本地 bridge 原来接不上它的上报格式——本轮已修好（见 §5）。
+
+---
+
+## 0. 仓库重构（2026-12-12 09:2x）
+
+✅ 现在 `E:\MC\1` 是一个 git 仓库（`git` 在 `E:\MC\环境\git\cmd\git.exe`，不在 PATH），6 个提交：scaffolding / relay / bridge fix / toolkits / docs+scripts / tests。`.gitignore` 已验证挡住 `vendor/`、`node_modules/`、`qq-bot/sessions/`、`relay.config.json`、`.env`、`*.bak*`，跟踪 53 个文件。
+⚠ **提交身份是我补的占位**（`qq-toolkit <qq-toolkit@users.noreply.github.com>`，仅 repo-local）。要换成你自己的：
+`git config user.name "你的名字"; git config user.email "你@邮件"` 然后 `git rebase -x 'git commit --amend --reset-author --no-edit' --root`（还没 push，重写历史安全）。
+
+目录变化（代码里的硬编码绝对路径已全部清掉，改成 `import.meta.url` / `$PSScriptRoot` / `DSH_HOME` / `NODE_BIN`）：
+- `交接说明.md` → **`docs/handoff.md`**（本文件）
+- `E:\MC\llbot`（LLBot 本体）→ **`vendor/llbot/`**（已搬迁并重启验证：3080 LISTEN、`plugins.json` 里 `http`/`http-post`/3200 配置完好；`data/plugins/.llbot-packages/last.json` 里还残留旧绝对路径，但那只是安装事件记录，不影响）
+- `qq-bot/qq-stack.ps1` → **`scripts/qq-stack.ps1`**
+- `E:\MC\llbot\set-ob11-token.mjs` → **`scripts/set-ob11-token.mjs`**（已重写为从仓库根推路径、relay 与网关两端配置自动对齐）
+- 新增 **`scripts/install-llbot.ps1`**（下次重装/升级网关用，自带 digest 校验）、`README.md`、`LICENSE`(MIT)、`CHANGELOG.md`、`CONTRIBUTING.md`、`docs/qq-setup.md`、`docs/findings.md`、`package.json`、`qq-bot/relay.config.example.json`
+- **三个 bundle 目录名字和位置不能改**：`C:\Users\Administrator\.dsh\profiles\desktop\package.json` 里硬编码 `link:E:/MC/1/dsh-onebot-bridge` 等三条，改了就断链，必须改 profile + 重启 Harness（= 杀掉我自己），所以本轮没动。
+- 删了 `dsh-onebot-bridge/index.js.bak-1.2.0`（有 git 后不需要手工备份）。
+
+常用命令现在是这样：
+```
+node .bridge-test/harness.mjs                     # 43 项
+node tests/relay_test.mjs                         # 14 项（真本地模型）
+node tests/relay_handshake.mjs                    # 真签名事件打进 relay
+pwsh -File scripts/qq-stack.ps1 start|stop|status|logs
+```
 
 ---
 
@@ -149,9 +174,9 @@ LLBot HTTP 上报 --X-Signature--> qq_relay(127.0.0.1:3200/onebot) --> 本地 St
 
 ✅ **下载与校验**：源＝官方仓库 `releases/latest` → **v9.0.13**（published 2026-12-09），资产 `LuckyLillia-Desktop-win-x64.zip` 25,578,474 B。GitHub 报告 `digest=sha256:5cc2715badf9c52a7fa1494c64c453a7fe9e4e5e5d181a7e471d3b42e243b29d`，下载后本地 `Get-FileHash` **完全一致**，校验通过才解压。下载必须用 `curl.exe`（Schannel）：PowerShell 的 .NET 栈对 `objects.githubusercontent.com`（release 302 的目标）TLS 直接断，但 `api.github.com` 通。
 ⚠ `LuckyLillia.exe` 的 **Authenticode = NotSigned**（官方就这么发布）。核对证明的是"与 GitHub 上那个资产一致"，不是"作者签名可信"。
-解压到 `E:\MC\llbot`（77.1 MB）；`bin/llbot/package.json` = `llonebot-dist@9.0.13`（author `linyuchen`）。**Desktop 的 Electron 壳没用也没启动**（本机无 WebView2），改跑 headless：`node E:\MC\llbot\bin\llbot\llbot.js --no-manager --webui-port 3080`，node 用 `E:\MC\环境\node\node-v22.20.0-win-x64\node.exe`。插件市场首次启动自动装：`@luckylillia-dev/plugin-nt-protocol@1.1.9`、`@luckylillia-dev/plugin-onebot11@1.2.0`（落 `bin/llbot/data/plugins/`）。
+解压到 `vendor/llbot`（77.1 MB；最初装在 `E:\MC\llbot`，09:2x 已迁入项目目录并重启验证）；`bin/llbot/package.json` = `llonebot-dist@9.0.13`（author `linyuchen`）。**Desktop 的 Electron 壳没用也没启动**（本机无 WebView2），改跑 headless：`node E:\MC\llbot\bin\llbot\llbot.js --no-manager --webui-port 3080`，node 用 `E:\MC\环境\node\node-v22.20.0-win-x64\node.exe`。插件市场首次启动自动装：`@luckylillia-dev/plugin-nt-protocol@1.1.9`、`@luckylillia-dev/plugin-onebot11@1.2.0`（落 `bin/llbot/data/plugins/`）。
 
-✅ **配置已打通**（token 全程不回显）：新工具 `E:\MC\llbot\set-ob11-token.mjs` 从 `$DSH_HOME/.env` 读 `ONEBOT_TOKEN`（32 字符）写进 `bin/llbot/data/instances/default/plugins.json` 的两条 onebot11 连接：`http` → 127.0.0.1:3000，`http-post` → `http://127.0.0.1:3200/onebot`。
+✅ **配置已打通**（token 全程不回显）：工具 `scripts/set-ob11-token.mjs` 从 `$DSH_HOME/.env` 读 `ONEBOT_TOKEN`（32 字符）写进 `bin/llbot/data/instances/default/plugins.json` 的两条 onebot11 连接：`http` → 127.0.0.1:3000，`http-post` → `http://127.0.0.1:3200/onebot`。
 
 ✅ **签名格式已从源码证实**（不再靠文档）：`data/plugins/@luckylillia-dev/plugin-onebot11/lib/index.js:9010-9020` ＝ `x-self-id: uin` + `createHmac("sha1", config.token).update(JSON.stringify(event))` + `headers["x-signature"]="sha1="+hex`，**不带 Authorization**。与 `qq_relay.signatureMatches()` 逐字节同构。
 
@@ -162,7 +187,7 @@ LLBot HTTP 上报 --X-Signature--> qq_relay(127.0.0.1:3200/onebot) --> 本地 St
 🔎 **本轮修掉的真 bug**：OneBot 11 的文本段是 `{type:"text",data:{text:"…"}}`，而 relay 与 bridge 原来都按 `part.text` 取值 ⇒ 接上真网关会**静默丢掉每一条文本消息**（我此前的 mock 沿用了错误形状所以没暴露）。两处都改成 `part.data?.text ?? part.text`；bridge 升 **v1.2.1**，harness 现 **43 项全绿**。
 
 🧠 **内存红线（别再试探）**：`strata` 常驻 **48.3 GB**、显存 30.9/32.6 GB，空闲内存只剩 2.7–3.4 GB。headless LLBot+relay 合计约 0.16 GB 是安全的；**不要启动 Desktop 的 Electron 壳，也不要同时打开官方 QQ 客户端**——那会把空闲内存吃光并把模型换页。
-管理脚本：`powershell -NoProfile -ExecutionPolicy Bypass -File E:\MC\1\qq-bot\qq-stack.ps1 start|stop|status`（按命令行匹配进程，绝不误伤 `strata`；直接 `&` 调用会被执行策略挡住）。
+管理脚本：`pwsh -File E:\MC\1\scripts\qq-stack.ps1 start|stop|status|logs`（按命令行匹配进程，绝不误伤 `strata`；直接 `&` 调用会被执行策略挡住）。
 
 ⚠ **工具怪癖**：`batch_edit` 的成败报告出现过与实际相反的情况（§6 报 ok 实际未改、§7 报 FAIL 实际已改）——改完必须 grep 回读确认。
 
@@ -174,16 +199,16 @@ LLBot HTTP 上报 --X-Signature--> qq_relay(127.0.0.1:3200/onebot) --> 本地 St
 2. **填 token 并登录小号**：浏览器开 `http://127.0.0.1:3080`（首次让你设 WebUI 登录密码）→「NTQQ 协议」页粘贴 Auth Token → 选 `native` 桥接 `C:\Program Files\Tencent\QQNT\QQ.exe`（9.9.38.55173；官方 FAQ：要先**彻底退出后台残留的 QQ 进程**，检测不到就手填 exe 路径）或 `direct` 纯协议 → 扫码登录**小号**。登录成功那一刻 3000 才会监听。
 3. **真小号往返**：`qq-stack.ps1 status` 看到 `onebot 3000: LISTEN` 后，从你的 QQ 给小号发一句话，relay 应回一句；然后把日志里 `ignored message from private:<真号>` 抄进 `qq-bot/relay.config.json` 的 `allowFrom`（现在里面还是测试号 `private:800001` / `group:900001`）。
 4. 群同理（`group:<数字>`，群与会话一一对应已测）。
-5. **给 `E:\MC\1` 上 git**：本轮又新增/改动了 `qq_relay.mjs`、`relay.config.json`、`relay_test.mjs`、`relay_handshake.mjs`、`qq-stack.ps1`、`set-ob11-token.mjs` 和 bridge v1.2.1，仍然没有历史可退。
+5. **git：已完成**（本轮 `git init` + 6 个提交，见 §0）。你只需要把提交身份换成自己的，再定是否 `git remote add` / 公开。**注意 README/CHANGELOG 里已经有你的绝对安装路径 `E:\MC\1` 无关信息，但 `docs/handoff.md` 含本机路径与端口，公开前考虑把它剔除或改写**（`git ls-files` 里它在）。
 6. 字幕正文需要你的 cookie：只给**文件路径**，绝不把 cookie 贴进对话（会进会话日志）。
 
 ---
 
 ## 7. 给新会话的提示词（整段复制）
 
-> 接手 `E:\MC\1` 的 QQ/B站 工具工作。先读 `E:\MC\1\交接说明.md`，§2/§3/§4B/§5/§5B 的实测结论直接用，不要重新验证一遍。
+> 接手 `E:\MC\1` 的 QQ/B站 工具工作。先读 `docs/handoff.md`（就是这个目录的 operation log；通用手册 `docs/qq-setup.md`，实测证据 `docs/findings.md`），§2/§3/§4B/§5/§5B 的实测结论直接用，不要重新验证一遍。
 > **方案已定：QQ 走 `qq-bot/qq_relay.mjs`（独立 Node 进程，直连本地 Strata `127.0.0.1:8080/v1`，不进 DSH 会话）**，原因是 DSH 系统提示词会污染聊天——污染源已定位在 profile 的 `context-editor` `systemPromptAppend`（`cordis.patch.yml:98-121`）+ DSH 默认助手人设与工具指南。relay 已实测：`node tests/relay_test.mjs` → 14 项全绿，真本地模型往返 ~0.5 秒，`reasoning_effort:"none"` 必带。
-> 网关用 **LuckyLilliaBot v9.0.13**，**已经装在 `E:\MC\llbot` 并跑在 headless 模式**（下载已过 curl+SHA256 对 GitHub digest，完全一致；exe 未代码签名），`plugin-onebot11@1.2.0` 的 `http`(3000) 与 `http-post`(→ `http://127.0.0.1:3200/onebot`) 已配好，token 从 `$DSH_HOME/.env` 自动注入（工具 `E:\MC\llbot\set-ob11-token.mjs`，**token 任何时候都不要打印**）。签名格式已从插件源码证实：`x-signature: sha1=<HMAC-SHA1(JSON体, token)>`，无 Authorization。**不要**碰 NapCat / SnowLuma（含 `TomyJan/SnowLuma` 等镜像）/ SnowCatQQ，全死或只剩镜像。
+> 网关用 **LuckyLilliaBot v9.0.13**，**已装在 `E:\MC\1\vendor\llbot`（不在 git 里）并跑 headless 模式**（下载已过 curl+SHA256 对 GitHub digest，完全一致；exe 未代码签名），`plugin-onebot11@1.2.0` 的 `http`(3000) 与 `http-post`(→ `http://127.0.0.1:3200/onebot`) 已配好，token 由 `scripts/set-ob11-token.mjs` 从 `$DSH_HOME/.env` 注入（**token 任何时候都不要打印**）。签名格式已从插件源码证实：`x-signature: sha1=<HMAC-SHA1(JSON体, token)>`，无 Authorization。**不要**碰 NapCat / SnowLuma（含 `TomyJan/SnowLuma` 等镜像）/ SnowCatQQ，全死或只剩镜像。
 > **当前卡点**：LLBot 登录个人 QQ（`direct` 和 `native` 都要）需要签名服务 Auth Token（auth.luckylillia.com / llbot.wumiao.wang），这是外部账号门槛。没登录时 `onebot 3000: closed` 是正常现象。拿不到就转官方机器人路线（`builtin:qq-official`，不需 Auth Token，但要走 Satori:5600，relay 的 Satori 适配未写）。
 > `node` 不在 PATH，用 `E:\MC\环境\node\node-v22.20.0-win-x64\node.exe`（LLBot 用）或 `E:\MC\ds\...\node\bin\node.exe`（v24.21.0）。栈管理：`powershell -NoProfile -ExecutionPolicy Bypass -File E:\MC\1\qq-bot\qq-stack.ps1 status`。**内存红线**：`strata` 常驻 48.3 GB、空闲只 2.7-3.4 GB，不要启 Electron 壳、不要同时开官方 QQ 客户端，否则会把模型换页。这个目录**没有 git**，改自建代码前先备份。
 > 现在做三件事：① 确认我是否已经拿到并填入 Auth Token（看 `bin/llbot/data/plugin-data/@luckylillia-dev+plugin-nt-protocol/auth_token.txt` 是否存在），然后登录小号、等 `onebot 3000: LISTEN`；② 做一次**真小号往返**并把日志里的 `private:<真号>` 写进 `qq-bot/relay.config.json` 的 `allowFrom`（现在还是测试号 800001/900001）；③ relay 只处理文本段，要图片/语音先读 `qq_relay.mjs` 的 `textOf()`（注意 OneBot 11 的段是 `data.text`）再扩展。
