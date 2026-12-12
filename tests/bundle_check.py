@@ -4,6 +4,15 @@ import os
 import sys
 import xml.etree.ElementTree as ET
 
+# This checker prints localized bundle titles. On an English Windows console the default stdout
+# codec is cp1252 and a CJK title raises UnicodeEncodeError - which is exactly what happened in CI,
+# where the check passed on every developer machine because their locale could encode the text.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8")
+    except (AttributeError, ValueError):  # pragma: no cover - redirected streams without reconfigure
+        pass
+
 root = sys.argv[1]
 problems = []
 
