@@ -8,6 +8,8 @@
 // The bearer token is read from $DSH_HOME/.env and never printed.
 import http from 'node:http'
 import { readFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { createInterface } from 'node:readline'
 
 const SIM_PORT = 3100
@@ -19,7 +21,8 @@ if (!Number.isInteger(harnessPort) || harnessPort < 1) {
 const asGroup = process.argv.slice(3).length > 0
 
 function readToken () {
-  const envPath = 'C:\\Users\\Administrator\\.dsh\\.env'
+  // Derived, never hard-coded: a committed file must not name a user or a drive.
+  const envPath = path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), '.env')
   try {
     for (const line of readFileSync(envPath, 'utf8').split(/\r?\n/)) {
       const match = /^ONEBOT_TOKEN=(.*)$/.exec(line.trim())

@@ -57,7 +57,7 @@ export async function chatCompletion (llm, messages, { log } = {}) {
         const reasoning = message?.reasoning_content ? String(message.reasoning_content).length : 0
         throw new Error(`llm ${llm.baseURL} returned no content (finish=${json?.choices?.[0]?.finish_reason}, reasoning_chars=${reasoning}, completion_tokens=${json?.usage?.completion_tokens ?? '?'})`)
       }
-      return text
+      return { text, usage: json?.usage ?? null, finishReason: json?.choices?.[0]?.finish_reason ?? null }
     } catch (error) {
       if (error.name === 'AbortError') {
         throw new Error(`llm ${llm.baseURL} timed out after ${llm.timeoutMs ?? 90000} ms (not retried: the provider may have already answered)`)

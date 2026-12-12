@@ -10,9 +10,9 @@ Everything here is local-first: the model endpoint, the transcripts, and the tok
 
 | Piece | State |
 |---|---|
-| `qq-bot/qq_relay.mjs` — DSH-free relay | working; 26 offline checks pass against a scripted model server, plus a measured round trip on a local 125B engine (~0.5 s) |
-| rich replies (image / sticker / quote / mention) | working; confined by a media-root whitelist, 26 parser checks |
-| `dsh-onebot-bridge/` — Harness plugin | working, 43 checks pass; route confirmed live on a running Harness |
+| `qq-bot/qq_relay.mjs` — DSH-free relay | working; 47 offline checks pass against a scripted model server, plus a measured round trip on a local 125B engine (~0.5 s) |
+| rich replies (image / sticker / quote / mention / voice / video / file) | works; confined by a media-root whitelist, 36 parser checks |
+| `dsh-onebot-bridge/` — Harness plugin | working, 44 checks pass; route confirmed live on a running Harness |
 | Gateway wiring to LuckyLilliaBot v9.0.13 | installed and configured, event signing verified against the gateway's own source |
 | **End-to-end with a real QQ account** | **blocked**: logging a personal QQ number into any supported gateway requires a signing-service Auth Token, which is an external account we cannot obtain from here |
 
@@ -86,6 +86,26 @@ node scripts/set-ob11-token.mjs
 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/qq-stack.ps1 status` shows which ports are open and how much memory the stack costs.
 Until a QQ account is logged in, the gateway's OneBot 11 HTTP server stays closed by design.
 
+## Commands the bot answers without spending tokens
+
+Sent in chat, prefixed with `/`. Non-allowlisted chats can only reach `/help` and `/pair`.
+
+| Command | Who | Effect |
+|---|---|---|
+| `/help` | anyone | list of commands |
+| `/status` | anyone in the allowlist | endpoint, reasoning mode, call count, token in/out, latency, open listen windows |
+| `/listen [minutes]`, `/listen off` | any allowlisted chat | answer unaddressed messages in this chat for a while (max 30; costs tokens) |
+| `/forget` | any allowlisted chat | drop this chat's stored context |
+| `/allow <qq>`, `/allow group:<id>` | owner | add to the allowlist |
+| `/ignore <qq>`, `/ignore group:<id>` | owner | remove, and invalidate pairing codes minted for it |
+| `/pair` | owner | print a one-time code valid 10 minutes |
+| `/pair <CODE>` | anyone | use an owner's code to allow the current chat |
+| `/who` | owner | list allowed chats |
+
+Wake policy in groups: a message must @ the bot, match a `nicknames` entry, arrive inside a `/listen`
+window, or be sampled by `wakeProbability` (default `0`, i.e. never). Everything else is recorded in a
+bounded buffer and handed to the model on the next wake, so the bot still knows what it missed.
+
 ## Configuration
 
 | File | Purpose |
@@ -101,15 +121,20 @@ LLOneBot send, with no Authorization header at all). Comparison is constant-time
 ## Testing
 
 ```sh
-node .bridge-test/harness.mjs    # 43 checks: auth both ways, size cap, allowlist, session per chat,
-                                 # busy queue, reply shape, truncation, data.text segments
-node tests/relay_test.mjs        # 14 checks: same guards + a genuine Chinese round trip and memory
-node tests/relay_handshake.mjs   # posts a real signed event into a running relay
+node .bridge-test/harness.mjs     # 44 checks: auth both ways, size cap, allowlist, session per chat,
+                                  # busy queue, reply shape, truncation, data.text segments
+node tests/outbound_test.mjs      # 36 checks: segment parsing, media-root confinement, traversal, urls
+node tests/relay_test.mjs         # 47 checks: guards, wake policy, dedupe, self-echo, /listen, pairing
+                                  # codes, chunk splitting, usage counters — all offline
+python tests/bili_offline_test.py # 129 checks: WBI signing, risk-control classification, cookie safety
 python tests/bundle_check.py dsh-onebot-bridge
+
+node tests/relay_handshake.mjs    # manual: a real signed event into a running relay
+node tests/relay_test.mjs --real  # manual: one round trip against the configured model endpoint
 ```
 
-The harnesses run offline. `relay_test.mjs` needs a reachable model endpoint and will report the measured
-latency in its output.
+Every suite above runs offline: a mock gateway and a scripted model server, so CI needs no GPU, no QQ
+account and no model endpoint. `relay_test.mjs --real` prints the measured latency when you do have one.
 
 ## Security model
 

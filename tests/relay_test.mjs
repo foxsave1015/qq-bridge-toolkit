@@ -26,6 +26,7 @@ const gateway = http.createServer((req, res) => {
   const chunks = []
   req.on('data', chunk => chunks.push(chunk))
   req.on('end', () => {
+    if (req.url === '/get_login_info') { res.writeHead(200, { 'content-type': 'application/json' }).end('{"status":"ok","retcode":0,"data":{"user_id":800000,"nickname":"bot"}}'); return }
     if (req.url !== '/send_msg') { res.writeHead(404).end('{}'); return }
     if (req.headers.authorization !== `Bearer ${TOKEN}`) { res.writeHead(403).end('{"retcode":1008,"message":"bad token"}'); return }
     sent.push(JSON.parse(Buffer.concat(chunks).toString('utf8')))
@@ -72,6 +73,12 @@ const config = {
   mediaRoots: [media],
   stickerDirs: [stickers],
   quoteReplies: 'group',
+  selfUin: '800000',
+  ownerIds: ['private:111'],
+  nicknames: ['小鱼'],
+  requireMention: true,
+  wakeProbability: 0,
+  maxReplyChars: 20,
   systemPrompt: 'PERSONA-SENTINEL: answer like a friend.',
   llm: { baseURL: llmUrl, model: 'test-model', apiKeyEnv: '', apiKey: '', reasoningEffort: 'none', maxTokens: 64, timeoutMs: 90000, retries: 2, retryDelayMs: 20 },
 }
@@ -130,9 +137,9 @@ check('text kept alongside segments', textsOf(rich?.message).includes('看图'),
 check('path outside mediaRoots refused and logged', warnLog.slice(before).some(line => line.includes('refused directives') && line.includes('outside mediaRoots')), warnLog.slice(before).join(' | '))
 check('refused path did not reach the gateway', !String(JSON.stringify(rich?.message)).includes('system32'), JSON.stringify(rich?.message))
 
-console.log('\n5) group chats auto-quote')
+console.log('\n5) group chats: an @ wakes and auto-quotes')
 replies = [{ text: '收到' }]
-await report({ post_type: 'message', message_type: 'group', group_id: 222, user_id: 111, message_id: 900, message: [{ type: 'text', data: { text: '群里问' } }] })
+await report({ post_type: 'message', message_type: 'group', group_id: 222, user_id: 111, message_id: 900, message: [{ type: 'at', data: { qq: '800000' } }, { type: 'text', data: { text: '群里问' } }] })
 await settle(3)
 const groupReply = sent[2]
 check('group reply targets group_id as a number', groupReply?.group_id === 222 && groupReply?.user_id === undefined, JSON.stringify(groupReply))
@@ -180,6 +187,68 @@ check('image described to the model', /does not read image content/.test(mediaTu
 check('the text part survived alongside the image', /看这张/.test(mediaTurn?.messages?.at(-1)?.content ?? ''))
 const mediaOut = sent.at(-1)
 check('voice emitted as a record segment', Array.isArray(mediaOut?.message) && mediaOut.message.some(s => s.type === 'record' && String(s.data?.file).endsWith('note.amr')), JSON.stringify(mediaOut?.message))
+
+console.log('\n9) wake policy: unmentioned group chatter is recorded, not answered')
+const callsBefore2 = llmCalls.length
+await report({ post_type: 'message', message_type: 'group', group_id: 222, user_id: 333, message_id: 1001, message: [{ type: 'text', data: { text: '闲聊不经我' } }] })
+await wait(200)
+check('no model call for unaddressed group chatter', llmCalls.length === callsBefore2, `extra=${llmCalls.length - callsBefore2}`)
+check('it was still recorded in the buffer', relay.wakeGate.buffered('group:222').some(item => item.text === '闲聊不经我'), JSON.stringify(relay.wakeGate.buffered('group:222')))
+
+console.log('\n10) /listen opens a window and the buffer reaches the next prompt')
+check('/help is advertised', relay.help.some(line => line.startsWith('/help')))
+await report({ post_type: 'message', message_type: 'group', group_id: 222, user_id: 111, message_id: 1002, message: [{ type: 'text', data: { text: '/listen 3' } }] })
+await settle(sent.length + 1)
+check('/listen answered without a model call', llmCalls.length === callsBefore2, `extra=${llmCalls.length - callsBefore2}`)
+check('/listen reply confirms the window', /listening to this chat for 3/.test(textsOf(sent.at(-1)?.message)), textsOf(sent.at(-1)?.message))
+replies = [{ text: '现在能听到' }]
+await report({ post_type: 'message', message_type: 'group', group_id: 222, user_id: 333, message_id: 1003, message: [{ type: 'text', data: { text: '不经@也说' } }] })
+await settle(sent.length + 1)
+const listenedCall = llmCalls.at(-1)
+check('window lets unaddressed messages through', /现在能听到/.test(textsOf(sent.at(-1)?.message)), textsOf(sent.at(-1)?.message))
+check('previously buffered chatter is in the prompt', listenedCall.messages.some(m => /闲聊不经我/.test(String(m.content))), JSON.stringify(listenedCall.messages.map(m => m.role)))
+
+console.log('\n11) duplicates and self-echo are dropped')
+const dupBefore = llmCalls.length
+await report({ post_type: 'message', message_type: 'private', user_id: 111, message_id: 2001, message: [{ type: 'text', data: { text: '同一条消息' } }] })
+await report({ post_type: 'message', message_type: 'private', user_id: 111, message_id: 2001, message: [{ type: 'text', data: { text: '同一条消息' } }] })
+await settle(sent.length + 1)
+check('same message_id answered once', llmCalls.length === dupBefore + 1, `extra=${llmCalls.length - dupBefore}`)
+const selfBefore = llmCalls.length
+await report({ post_type: 'message', message_type: 'private', user_id: 800000, message_id: 2002, message: [{ type: 'text', data: { text: '我自己发的' } }] })
+await wait(200)
+check('the bot ignores its own messages', llmCalls.length === selfBefore, `extra=${llmCalls.length - selfBefore}`)
+
+console.log('\n12) long answers are split, not truncated')
+const beforeSplit = sent.length
+replies = [{ text: '一二三。四五六。七八九。十十一十二。甲乙丙。丁戊己。' }]
+await report({ post_type: 'message', message_type: 'private', user_id: 111, message_id: 3001, message: [{ type: 'text', data: { text: '长点' } }] })
+for (let i = 0; i < 40 && sent.length < beforeSplit + 2; i += 1) await wait(50)
+check(`reply split into ${sent.length - beforeSplit} messages at a 20 char cap`, sent.length > beforeSplit + 1, `sent ${sent.length - beforeSplit}`)
+const rejoined = sent.slice(beforeSplit).map(entry => textsOf(entry.message)).join('')
+check('nothing lost across the split', rejoined.replace(/\s/g, '') === '一二三。四五六。七八九。十十一十二。甲乙丙。丁戊己。', JSON.stringify(rejoined))
+check('every chunk stays within the cap', sent.slice(beforeSplit).every(entry => textsOf(entry.message).length <= 20), sent.slice(beforeSplit).map(entry => textsOf(entry.message).length).join(','))
+check('each chunk is a plain text message in a private chat', sent.slice(beforeSplit).every(entry => typeof entry.message === 'string'), JSON.stringify(sent.slice(beforeSplit).map(e => typeof e.message)))
+
+console.log('\n13) pairing codes let a stranger in, once')
+await report({ post_type: 'message', message_type: 'private', user_id: 111, message_id: 4001, message: [{ type: 'text', data: { text: '/pair' } }] })
+await settle(sent.length + 1)
+const code = (/pairing code ([A-Z0-9]{6})/.exec(textsOf(sent.at(-1)?.message)) ?? [])[1]
+check('owner got a pairing code', Boolean(code), textsOf(sent.at(-1)?.message))
+await report({ post_type: 'message', message_type: 'private', user_id: 777, message_id: 4002, message: [{ type: 'text', data: { text: `/pair ${code}` } }] })
+await settle(sent.length + 1)
+check('stranger added by code', relay.allowFrom.has('private:777'), JSON.stringify([...relay.allowFrom]))
+await report({ post_type: 'message', message_type: 'private', user_id: 777, message_id: 4003, message: [{ type: 'text', data: { text: '/pair ' + code } }] })
+await settle(sent.length + 1)
+check('code cannot be reused', /already used|no such code/.test(textsOf(sent.at(-1)?.message)), textsOf(sent.at(-1)?.message))
+
+console.log('\n14) usage accounting and self discovery')
+const usage = relay.stats().usage
+check('calls counted', usage.calls > 0, JSON.stringify(usage))
+check('token totals tracked', usage.promptTokens >= 0 && usage.completionTokens > 0, JSON.stringify(usage))
+check('latency tracked', usage.lastLatencyMs > 0, JSON.stringify(usage))
+const uin = await relay.discoverSelf()
+check('get_login_info discovered the self uin', uin === '800000', String(uin))
 
 server.close(); gateway.close(); llm.close()
 

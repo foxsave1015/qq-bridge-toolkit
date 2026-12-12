@@ -12,8 +12,27 @@ alongside it because the two share one test suite.
 - Inbound media is no longer dropped: an image or voice message now enters the conversation as a plain
   description that states the relay does not read the content.
 - `.env.example` documenting `ONEBOT_TOKEN` and provider key variables.
-- 36 offline parser checks and 27 relay checks (previously 26); the whole offline suite is now 107 checks
-  counting the bridge harness at 44.
+- Wake policy, ported from what the surrounding QQ bridges do (`qq-bot/policy.mjs`): the relay discovers its
+  own QQ number through `get_login_info` and drops its own echoes (self-echo loops are the classic way a QQ
+  bot takes itself down), ignores replayed `message_id`s for 60 s, requires an @ / nickname / open listen
+  window before spending tokens in a group, optionally samples unaddressed chatter at `wakeProbability`, and
+  keeps a bounded buffer of chatter it did not answer so the next real turn has the context it missed.
+- Local commands (`qq-bot/commands.mjs`): `/help`, `/status`, `/who`, `/allow`, `/ignore`, `/pair`,
+  `/listen`, `/forget`. One-time pairing codes let an owner admit a stranger; revoking a target invalidates
+  codes minted for it; non-allowlisted chats can only reach `/help` and `/pair`.
+- Long answers are split into several messages on sentence boundaries (`qq-bot/chunk.mjs`) instead of being
+  truncated, so a long reply survives intact.
+- Token and latency accounting per process, surfaced by `/status`.
+- Offline test totals: bridge harness 44, segment parser 36, relay 47 — 127 Node checks, plus 129 Python
+  checks for the Bilibili bundle.
+- Bilibili bundle (1.2.0): 129 offline tests; classified exit codes (0/2/3/4/5/6/7/130, and 8 for posting);
+  risk-control responses are never retried; error text reduced to host+path so a signed subtitle URL can no
+  longer leak an `auth_key`; a structural fix to post-send verification, which looked for a top-level comment
+  inside its own reply thread and therefore always reported NOT verified; `search --format json` now emits a
+  single JSON document; new `user-videos` command, documented as high-risk-control and unverified on purpose.
+- Packaging: `scripts/build-release.mjs` produces a lite and a full archive with SHA-256 sums and assertions
+  that refuse to ship `vendor/`, `sessions/`, real configs, `local.ps1` or the machine-specific handoff log;
+  GitHub Actions CI (ubuntu×windows, Node 20/22/24, all offline); `Dockerfile` and a compose example.
 - Sticker library: a directory of images, optionally with `stickers.json` for names and tags; the
   available names are injected into the system prompt so the model knows what it may emit.
 - `llm.apiKeyEnv` so hosted-provider keys stay out of config files, and a retry policy that handles
