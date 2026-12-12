@@ -22,6 +22,20 @@ function check (label, condition, detail = '') {
   else { failures.push(label); log(`  FAIL ${label} ${detail}`) }
 }
 
+/**
+ * Wait for a condition instead of sleeping a fixed amount. A hard-coded delay here passed on a warm local
+ * machine and failed in CI, where the first localhost connection to the mock gateway takes longer than the
+ * sleep: the test was racing its own transport, not the bridge.
+ */
+async function until (predicate, timeoutMs = 5000, stepMs = 25) {
+  const deadline = Date.now() + timeoutMs
+  while (!predicate()) {
+    if (Date.now() > deadline) return false
+    await new Promise(resolve => setTimeout(resolve, stepMs))
+  }
+  return true
+}
+
 // ---- mock OneBot 11 HTTP server ---------------------------------------------
 const server = http.createServer((req, res) => {
   const chunks = []
@@ -161,7 +175,7 @@ check('segment array joined into text', fed.content[0].text.includes('你好，�
 log('\n4) assistant settlement goes back out through send_msg')
 const sessionId = String(created.sessionId)
 emit(ctx, sessionId, { type: 'assistant/message', data: { stream: [{ type: 'text-delta', text: '这是回答' }, { type: 'text-delta', text: '第二段' }] } })
-await new Promise(resolve => setTimeout(resolve, 120))
+await until(() => received.length >= 1)
 check('one outbound message', received.length === 1, JSON.stringify(received))
 check('outbound carried the bearer token', received[0]?.auth === `Bearer ${TOKEN}`)
 check('outbound text joined both deltas', received[0]?.body?.message === '这是回答第二段', received[0]?.body?.message)
