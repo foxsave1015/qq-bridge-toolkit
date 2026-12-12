@@ -1,28 +1,29 @@
-// QQ relay: OneBot 11 webhook -> local OpenAI-compatible model -> send_msg.
+// QQ relay: OneBot 11 webhook in, one OpenAI-compatible chat call, rich message segments back out.
 //
-// Deliberately NOT a DSH plugin and NOT a DSH session: nothing from the coding agent's system prompt
-// (assistant identity, tool guide, the profile's systemPromptAppend) can leak into a chat reply, and no
-// QQ message can reach a shell. The prompt is exactly what is in relay.config.json, nothing else.
+// Deliberately independent of any agent framework: the system prompt is exactly what the config says, so
+// nothing from a coding assistant's prompt (tool guide, assistant identity) can leak into a chat reply,
+// and no inbound chat message can reach a shell on this machine.
 //
-//   node qq-bot/qq_relay.mjs                    # start the listener
-//   node qq-bot/qq_relay.mjs --check            # print resolved config, no network calls
+//   node qq-bot/qq_relay.mjs              # start the listener
+//   node qq-bot/qq_relay.mjs --check      # resolved config with secrets masked, no network calls
 //
-// Inbound auth accepts either `Authorization: Bearer <token>` or `X-Signature: sha1=<HMAC-SHA1 over the
-// raw body>` keyed with the same token: LuckyLilliaBot / LLOneBot send the signature header and no
-// Authorization header when reporting an HTTP webhook.
+// Works against a local engine (llama.cpp, Ollama, vLLM, LM Studio) or a hosted one (DeepSeek, OpenAI,
+// any compatible provider). Only Node built-ins are used.
 import http from 'node:http'
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { chatCompletion, describeEndpoint, resolveApiKey } from './llm.mjs'
+import { formatCapabilityNote, loadStickers, parseRichReply, stickerNames } from './outbound.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
-// DSH_HOME wins; otherwise the per-user default. Never bake a Windows profile path into the code.
 const DSH_HOME = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
+
 const DEFAULTS = {
-  listenPort: 3200,
   listenHost: '127.0.0.1',
+  listenPort: 3200,
   inboundPath: '/onebot',
   onebotUrl: 'http://127.0.0.1:3000',
   tokenEnv: 'ONEBOT_TOKEN',
@@ -32,16 +33,28 @@ const DEFAULTS = {
   maxReplyChars: 600,
   historyDir: path.join(HERE, 'sessions'),
   historyMax: 20,
+  // Media the model may attach. Local paths are only accepted under these roots; a model steered by a
+  // random QQ user must not be able to make the account upload arbitrary files from disk.
+  mediaRoots: [path.join(HERE, 'media')],
+  stickerDirs: [path.join(HERE, 'stickers')],
+  allowImageUrls: true,
+  quoteReplies: 'group',
+  capabilityNote: true,
+  preferPlainText: true,
+  replyOnError: false,
   llm: {
     baseURL: 'http://127.0.0.1:8080/v1',
-    model: 'qwen3.8-flash-next-custom-iq3-s',
-    apiKey: 'local',
+    model: '',
+    apiKey: '',
+    apiKeyEnv: '',
     reasoningEffort: 'none',
     maxTokens: 400,
     temperature: 0.8,
     timeoutMs: 90000,
+    retries: 2,
+    retryDelayMs: 800,
   },
-  systemPrompt: '你在 QQ 上和朋友闲聊。用简短的中文口语回答，不要列点，不要客套开场白。',
+  systemPrompt: 'You are chatting with a friend on QQ. Answer briefly in the language they used.',
 }
 
 function merge (base, extra) {
@@ -56,11 +69,11 @@ export function loadConfig (dir = HERE) {
     return merge(DEFAULTS, JSON.parse(readFileSync(file, 'utf8')))
   } catch (error) {
     if (error.code !== 'ENOENT') console.warn(`relay: could not read ${file}: ${error.message}`)
-    return { ...DEFAULTS }
+    return { ...DEFAULTS, llm: { ...DEFAULTS.llm } }
   }
 }
 
-/** Read the shared token from the process environment, falling back to the Harness .env file. */
+/** The shared secret: process environment first, then the local Harness .env if present. */
 export function readToken (config) {
   const fromEnv = process.env[config.tokenEnv]
   if (fromEnv) return fromEnv
@@ -69,7 +82,7 @@ export function readToken (config) {
       const match = new RegExp(`^${config.tokenEnv}=(.*)$`).exec(line.trim())
       if (match?.[1]) return match[1]
     }
-  } catch { /* no .env, stay fail-closed */ }
+  } catch { /* no .env file: stay fail-closed */ }
   return null
 }
 
@@ -79,6 +92,7 @@ function safeEqual (a, b) {
   return left.length === right.length && timingSafeEqual(left, right)
 }
 
+// LuckyLilliaBot / LLOneBot sign webhook bodies this way and send no Authorization header at all.
 function signatureMatches (raw, header, secret) {
   const given = String(header || '')
   if (!given.toLowerCase().startsWith('sha1=')) return false
@@ -87,10 +101,8 @@ function signatureMatches (raw, header, secret) {
 
 const senderKey = event => `${event.message_type || 'private'}:${event.message_type === 'group' ? event.group_id : event.user_id}`
 
-function textOf (message) {
-  // OneBot 11 puts text in {type:'text', data:{text:'...'}}; tolerate the flat {type:'text', text:'...'}
-  // shape too, since that is what hand-written test payloads and some bridges emit.
-  const parts = Array.isArray(message) ? message : [{ type: 'text', text: String(message ?? '') }]
+export function textOf (message) {
+  const parts = Array.isArray(message) ? message : [{ type: 'text', data: { text: String(message ?? '') } }]
   return parts
     .filter(part => part?.type === 'text')
     .map(part => String(part.data?.text ?? part.text ?? ''))
@@ -98,9 +110,11 @@ function textOf (message) {
     .trim()
 }
 
-// ---- per-chat transcript, one JSON file each, so a restart does not erase memory ------------------
-// The colon in a chat key must go: on NTFS "private:111.json" is parsed as an alternate data stream,
-// so the transcript would be written somewhere the user cannot see or back up.
+function nonTextKinds (message) {
+  if (!Array.isArray(message)) return []
+  return [...new Set(message.filter(part => part?.type && part.type !== 'text').map(part => part.type))]
+}
+
 const historyFile = (config, key) => path.join(config.historyDir, `${key.replace(/[^a-zA-Z0-9_-]/g, '_')}.json`)
 
 function loadHistory (config, key) {
@@ -109,90 +123,92 @@ function loadHistory (config, key) {
 
 function saveHistory (config, key, history) {
   mkdirSync(config.historyDir, { recursive: true })
-  writeFileSync(historyFile(config, key), JSON.stringify(history.slice(-config.historyMax), null, 0), 'utf8')
+  writeFileSync(historyFile(config, key), JSON.stringify(history.slice(-config.historyMax)), 'utf8')
 }
 
-// ---- the model call: this is the whole "brain", and the prompt is only what we put here -----------
-async function askModel (config, history, log) {
-  const { llm } = config
-  const body = {
-    model: llm.model,
-    messages: [{ role: 'system', content: config.systemPrompt }, ...history],
-    max_tokens: llm.maxTokens,
-    temperature: llm.temperature,
+function truncateSegments (segments, limit) {
+  let used = 0
+  const out = []
+  for (const segment of segments) {
+    if (segment.type !== 'text') { out.push(segment); continue }
+    const remaining = limit - used
+    if (remaining <= 0) continue
+    const text = segment.data.text.slice(0, remaining)
+    if (text.length < segment.data.text.length) text += '…'
+    used += text.length
+    out.push({ type: 'text', data: { text } })
   }
-  if (llm.reasoningEffort) body.reasoning_effort = llm.reasoningEffort
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), llm.timeoutMs)
-  try {
-    const response = await fetch(`${llm.baseURL.replace(/\/+$/, '')}/chat/completions`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', ...(llm.apiKey ? { authorization: `Bearer ${llm.apiKey}` } : {}) },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    })
-    const json = await response.json().catch(() => null)
-    if (!response.ok) throw new Error(`llm http ${response.status}: ${JSON.stringify(json)?.slice(0, 200)}`)
-    const message = json?.choices?.[0]?.message
-    const text = String(message?.content ?? '').trim()
-    if (!text) {
-      const reasoning = message?.reasoning_content ? String(message.reasoning_content).length : 0
-      throw new Error(`llm ${llm.baseURL}/chat/completions returned no content (finish=${json?.choices?.[0]?.finish_reason}, reasoning_chars=${reasoning}, completion_tokens=${json?.usage?.completion_tokens ?? '?'})`)
-    }
-    return text
-  } finally {
-    clearTimeout(timer)
-  }
+  return out
 }
 
-async function sendMsg (config, token, event, text) {
+async function sendSegments (config, token, event, segments) {
   const id = value => (/^\d+$/.test(String(value)) ? Number(value) : value)
+  const plain = config.preferPlainText && segments.length === 1 && segments[0]?.type === 'text'
   const body = {
     message_type: event.message_type,
     group_id: event.message_type === 'group' ? id(event.group_id) : undefined,
     user_id: event.message_type === 'group' ? undefined : id(event.user_id),
-    message: text.length > config.maxReplyChars ? `${text.slice(0, config.maxReplyChars - 1)}…` : text,
+    message: plain ? segments[0].data.text : segments,
   }
   let response
   try {
     response = await fetch(`${config.onebotUrl.replace(/\/+$/, '')}/send_msg`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify(body),
     })
   } catch (error) {
-    // Naming the target here matters: an unreachable gateway looks identical to a dead model otherwise.
+    // Naming the failing hop matters: otherwise an unreachable gateway looks identical to a dead model.
     throw new Error(`send_msg ${config.onebotUrl}/send_msg failed (model already answered): ${error.message}`)
   }
   const json = await response.json().catch(() => null)
-  if (json && json.retcode !== 0 && json.status !== 'ok') throw new Error(`send_msg: ${JSON.stringify(json).slice(0, 200)}`)
+  if (json && json.retcode !== 0 && json.status !== 'ok') throw new Error(`send_msg: ${JSON.stringify(json).slice(0, 300)}`)
 }
 
 /**
- * Build the request handler. Everything network-facing is fail-closed: no token means 503, an empty
- * allowlist means every sender is ignored, and the model reply is truncated to `maxReplyChars`.
+ * Build the request handler. Every network-facing default is fail-closed: no token answers 503, an empty
+ * allowlist ignores every sender, and media is restricted to the configured roots.
  */
 export function createRelay ({ config = loadConfig(), token = readToken(config), log = console } = {}) {
   const allowFrom = new Set((config.allowFrom || []).map(String))
+  const library = loadStickers(config.stickerDirs)
+  const queue = { chain: Promise.resolve() }
   const busy = new Set()
-  // One local 125B engine: serialize model calls so a burst of chats cannot pile up.
-  let queue = Promise.resolve()
 
-  if (!token) log.warn('relay: token unavailable, inbound route will refuse everything')
+  if (!token) log.warn('relay: no token (set ' + config.tokenEnv + ' or add it to ' + config.envFile + '); inbound requests will be refused')
   if (!allowFrom.size) log.warn('relay: allowFrom is empty, every inbound message will be ignored')
+  if (!config.llm.model) log.warn('relay: llm.model is empty; set it in relay.config.json')
+
+  const prompt = config.capabilityNote && (library.size || config.mediaRoots.length || config.allowImageUrls)
+    ? `${config.systemPrompt}\n\n${formatCapabilityNote({ library, allowUrls: config.allowImageUrls, mediaRoots: config.mediaRoots })}`
+    : config.systemPrompt
 
   async function process (event, key) {
     const history = loadHistory(config, key)
     history.push({ role: 'user', content: textOf(event.message) })
     try {
-      const reply = await askModel(config, history, log)
-      history.push({ role: 'assistant', content: reply })
+      const raw = await chatCompletion(config.llm, [{ role: 'system', content: prompt }, ...history], { log })
+      const parsed = parseRichReply(raw, {
+        library,
+        mediaRoots: config.mediaRoots,
+        allowUrls: config.allowImageUrls,
+      })
+      if (parsed.rejected.length) log.warn(`relay: refused directives from the model: ${parsed.rejected.join(', ')}`)
+      const segments = parsed.segments.length ? parsed.segments : [{ type: 'text', data: { text: raw } }]
+
+      const wantReply = parsed.flags.reply || config.quoteReplies === 'always'
+      const messageId = Number(event.message_id)
+      if ((wantReply || (config.quoteReplies === 'group' && event.message_type === 'group')) && Number.isFinite(messageId) && messageId > 0) {
+        segments.unshift({ type: 'reply', data: { id: String(messageId) } })
+      }
+
+      history.push({ role: 'assistant', content: raw })
       saveHistory(config, key, history)
-      await sendMsg(config, token, event, reply)
+      await sendSegments(config, token, event, truncateSegments(segments, config.maxReplyChars))
     } catch (error) {
       history.pop()
       log.error(`relay: ${error.message}`)
-      if (config.replyOnError) await sendMsg(config, token, event, '刚才没答上来。')
+      if (config.replyOnError) await sendSegments(config, token, event, [{ type: 'text', data: { text: 'Could not answer that one.' } }])
     } finally {
       busy.delete(key)
     }
@@ -205,7 +221,7 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
       res.end(text)
     }
     if (req.method !== 'POST') return reply(405, { error: 'POST only' })
-    if (!token) return reply(503, { error: 'no token: set the tokenEnv variable or the envFile entry' })
+    if (!token) return reply(503, { error: 'no token: set the tokenEnv variable or add it to the envFile' })
 
     const chunks = []
     let size = 0
@@ -225,25 +241,37 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
       try { event = JSON.parse(raw.toString('utf8')) } catch { return reply(400, { error: 'expected a JSON body' }) }
       if (!event || typeof event !== 'object') return reply(400, { error: 'expected a JSON object' })
       reply(200, {})
+
       if (event.post_type !== 'message') return
       const key = senderKey(event)
       if (!allowFrom.has(key)) { log.log(`relay: ignored message from ${key} (not in allowFrom)`); return }
-      if (!textOf(event.message)) return
-      if (busy.has(key)) { log.log(`relay: ${key} still busy, this message joins the same queue`); }
+      if (!textOf(event.message)) {
+        const kinds = nonTextKinds(event.message)
+        log.log(`relay: ${key} sent no text${kinds.length ? ` (segments: ${kinds.join(',')}; text-only for now)` : ''}`)
+        return
+      }
+      if (busy.has(key)) log.log(`relay: ${key} still busy, this message waits its turn`)
       busy.add(key)
-      queue = queue.then(() => process(event, key)).catch(error => { busy.delete(key); log.error(`relay: ${error.message}`) })
+      queue.chain = queue.chain.then(() => process(event, key)).catch(error => { busy.delete(key); log.error(`relay: ${error.message}`) })
     })
   }
 
-  return { handle, config, ready: Boolean(token) }
+  return {
+    handle,
+    config,
+    ready: Boolean(token),
+    stats: () => ({ chats: busy.size, stickers: stickerNames(library).length, endpoint: describeEndpoint(config.llm), hasKey: Boolean(resolveApiKey(config.llm)) }),
+  }
 }
 
 export function startServer (relay, log = console) {
   const server = http.createServer(relay.handle)
   return new Promise(resolve => server.listen(relay.config.listenPort, relay.config.listenHost, () => {
+    const stats = relay.stats()
     log.log(`relay: listening on http://${relay.config.listenHost}:${server.address().port}${relay.config.inboundPath}`)
-    log.log(`relay: model ${relay.config.llm.model} @ ${relay.config.llm.baseURL} (reasoning=${relay.config.llm.reasoningEffort || 'default'})`)
+    log.log(`relay: model ${stats.endpoint}, key ${stats.hasKey ? 'present' : 'none'}, reasoning=${relay.config.llm.reasoningEffort || 'default'}`)
     log.log(`relay: send_msg -> ${relay.config.onebotUrl}, allowFrom=${relay.config.allowFrom.length ? relay.config.allowFrom.join(',') : '(empty, ignoring all)'}`)
+    log.log(`relay: stickers=${stats.stickers}, mediaRoots=${relay.config.mediaRoots.join(',') || '(none)'}, quoteReplies=${relay.config.quoteReplies}`)
     resolve(server)
   }))
 }
@@ -252,7 +280,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToP
   const config = loadConfig()
   if (process.argv.includes('--check')) {
     const token = readToken(config)
-    console.log(JSON.stringify({ ...config, token: token ? '<present>' : '<missing>' }, null, 2))
+    const masked = JSON.parse(JSON.stringify(config))
+    masked.token = token ? `<${token.length} chars>` : '<missing>'
+    masked.llm.apiKey = resolveApiKey(config) ? `<${resolveApiKey(config).length} chars>` : '<none>'
+    masked.llm.apiKeyEnv = config.llm.apiKeyEnv || '<unset>'
+    if (token) delete masked.tokenEnv
+    console.log(JSON.stringify(masked, null, 2))
     process.exit(0)
   }
   const relay = createRelay({ config })

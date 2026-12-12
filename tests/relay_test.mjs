@@ -1,27 +1,26 @@
-// End-to-end check for the DSH-free relay: mock OneBot 11 gateway in, real local model, send_msg out.
+// End-to-end tests for the relay, offline by default: a scripted model server and a mock OneBot 11
+// gateway, so CI can prove auth, allowlist, segment building, prompt isolation, memory and retry policy
+// without a GPU.
 //
-//   node tests/relay_test.mjs
-//
-// It proves: webhook signature auth, the allowlist, a genuine Chinese round trip against the local
-// Strata engine, transcript persistence across two turns, and that a forged signature is refused.
+//   node tests/relay_test.mjs            # offline
+//   node tests/relay_test.mjs --real     # additionally do one round trip against the configured model
 import http from 'node:http'
 import { createHmac } from 'node:crypto'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
-
 const TOKEN = 'relay-test-token'
 const failures = []
-const log = (...args) => console.log(...args)
 const check = (label, condition, detail = '') => {
-  if (condition) log(`  ok   ${label}`)
-  else { failures.push(label); log(`  FAIL ${label} ${detail}`) }
+  if (condition) console.log(`  ok   ${label}`)
+  else { failures.push(label); console.log(`  FAIL ${label} ${detail}`) }
 }
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
-// ---- mock OneBot 11 HTTP server (what the gateway would expose) ----------------------------------
+// ---- mock OneBot 11 gateway: collects send_msg calls ----------------------------------------------
 const sent = []
 const gateway = http.createServer((req, res) => {
   const chunks = []
@@ -29,31 +28,57 @@ const gateway = http.createServer((req, res) => {
   req.on('end', () => {
     if (req.url !== '/send_msg') { res.writeHead(404).end('{}'); return }
     if (req.headers.authorization !== `Bearer ${TOKEN}`) { res.writeHead(403).end('{"retcode":1008,"message":"bad token"}'); return }
-    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-    sent.push(body)
+    sent.push(JSON.parse(Buffer.concat(chunks).toString('utf8')))
     res.writeHead(200, { 'content-type': 'application/json' }).end('{"status":"ok","retcode":0,"data":{"message_id":7001}}')
   })
 })
 await new Promise(resolve => gateway.listen(0, '127.0.0.1', resolve))
-const onebotUrl = `http://127.0.0.1:${gateway.address().port}`
 
-// ---- relay under test ----------------------------------------------------------------------------
+// ---- scripted model server -----------------------------------------------------------------------
+let replies = []
+const llmCalls = []
+const llm = http.createServer((req, res) => {
+  const chunks = []
+  req.on('data', chunk => chunks.push(chunk))
+  req.on('end', async () => {
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    llmCalls.push(body)
+    const next = replies.shift() ?? { text: `echo:${body.messages.at(-1).content}` }
+    if (next.status) { res.writeHead(next.status).end(JSON.stringify({ error: 'forced' })); return }
+    if (next.delay) await wait(next.delay)
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ choices: [{ message: { content: next.text }, finish_reason: 'stop' }], usage: { completion_tokens: 10 } }))
+  })
+})
+await new Promise(resolve => llm.listen(0, '127.0.0.1', resolve))
+const llmUrl = `http://127.0.0.1:${llm.address().port}/v1`
+
+// ---- fixture media so the confinement rules are exercised for real --------------------------------
+const tmp = mkdtempSync(path.join(os.tmpdir(), 'relay-test-'))
+const media = path.join(tmp, 'media')
+const stickers = path.join(tmp, 'stickers')
+mkdirSync(media, { recursive: true })
+mkdirSync(stickers, { recursive: true })
+writeFileSync(path.join(stickers, 'ok.png'), 'x')
+writeFileSync(path.join(media, 'in.jpg'), 'x')
+
 const relayModule = await import(pathToFileURL(path.join(HERE, '..', 'qq-bot', 'qq_relay.mjs')).href)
-const sessions = mkdtempSync(path.join(tmpdir(), 'relay-sessions-'))
+const warnLog = []
 const config = {
   ...relayModule.loadConfig(),
-  onebotUrl,
-  allowFrom: ['private:111'],
-  historyDir: sessions,
-  listenHost: '127.0.0.1',
+  onebotUrl: `http://127.0.0.1:${gateway.address().port}`,
+  allowFrom: ['private:111', 'group:222'],
+  historyDir: path.join(tmp, 'sessions'),
+  mediaRoots: [media],
+  stickerDirs: [stickers],
+  quoteReplies: 'group',
+  systemPrompt: 'PERSONA-SENTINEL: answer like a friend.',
+  llm: { baseURL: llmUrl, model: 'test-model', apiKeyEnv: '', apiKey: '', reasoningEffort: 'none', maxTokens: 64, timeoutMs: 90000, retries: 2, retryDelayMs: 20 },
 }
-const quiet = { log: () => {}, warn: () => {}, error: (...a) => log('  relay error:', ...a) }
+const quiet = { log: () => {}, warn: m => warnLog.push(String(m)), error: m => warnLog.push(String(m)) }
 const relay = relayModule.createRelay({ config, token: TOKEN, log: quiet })
-const server = await new Promise(resolve => {
-  const httpServer = http.createServer(relay.handle)
-  httpServer.listen(0, '127.0.0.1', () => resolve(httpServer))
-})
-const baseUrl = `http://127.0.0.1:${server.address().port}/onebot`
+const server = await new Promise(resolve => { const s = http.createServer(relay.handle); s.listen(0, '127.0.0.1', () => resolve(s)) })
+const endpoint = `http://127.0.0.1:${server.address().port}/onebot`
 const sign = payload => `sha1=${createHmac('sha1', TOKEN).update(payload).digest('hex')}`
 
 async function report (payload, { signature = true, bearer = false } = {}) {
@@ -61,50 +86,128 @@ async function report (payload, { signature = true, bearer = false } = {}) {
   const headers = { 'content-type': 'application/json' }
   if (signature) headers['x-signature'] = sign(body)
   if (bearer) headers.authorization = `Bearer ${TOKEN}`
-  const response = await fetch(baseUrl, { method: 'POST', headers, body })
+  const response = await fetch(endpoint, { method: 'POST', headers, body })
   return { status: response.status, text: await response.text() }
 }
+const event = (text, extra = {}) => ({ post_type: 'message', message_type: 'private', user_id: 111, message: [{ type: 'text', data: { text } }], ...extra })
+const settle = async count => { for (let i = 0; i < 60 && sent.length < count; i += 1) await wait(50) }
+const textsOf = message => (Array.isArray(message) ? message : [{ type: 'text', data: { text: message } }]).filter(s => s.type === 'text').map(s => s.data.text).join(' ')
+const typesOf = message => (Array.isArray(message) ? message : [{ type: 'text' }]).map(s => s.type).join(',')
 
-const waited = async fn => {
-  const start = Date.now()
-  await fn()
-  return Date.now() - start
+console.log('1) transport guards')
+check('GET rejected', (await fetch(endpoint, { method: 'GET' })).status === 405)
+check('forged signature rejected', (await report(event('x'), { signature: false })).status === 401)
+check('no auth at all rejected', (await report(event('x'), { signature: false, bearer: false })).status === 401)
+check('bearer header also accepted', (await report({ post_type: 'notice', group_id: 222 }, { signature: false, bearer: true })).status === 200)
+check('oversized body rejected with 400', (await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json', 'x-signature': sign('x'.repeat(70 * 1024)) }, body: 'x'.repeat(70 * 1024) })).status === 400)
+
+console.log('\n2) allowlist is fail-closed')
+await report(event('陌生人', { user_id: 999 }))
+await wait(120)
+check('unknown sender produced nothing outbound', sent.length === 0, JSON.stringify(sent))
+
+console.log('\n3) plain text round trip')
+replies = [{ text: '你好呀' }]
+const first = await report(event('在吗', { message_id: 4321 }))
+check('signed webhook accepted', first.status === 200 && first.text === '{}', `status=${first.status}`)
+await settle(1)
+check('reply delivered as plain text', sent[0]?.message === '你好呀', JSON.stringify(sent[0]?.message))
+check('targets user_id as a number, no group_id', sent[0]?.user_id === 111 && sent[0]?.group_id === undefined, JSON.stringify(sent[0]))
+const systemPrompt = llmCalls[0]?.messages?.[0]?.content ?? ''
+check('system prompt is ours, unchanged', systemPrompt.includes('PERSONA-SENTINEL'), systemPrompt.slice(0, 80))
+check('no coding-agent scaffolding leaked in', !/tool call|system prompt|Batching|Do not idle|assistant that can run/i.test(systemPrompt), systemPrompt.slice(0, 120))
+
+console.log('\n4) rich segments: sticker, reply, and a refused local path')
+const before = warnLog.length
+replies = [{ text: '[reply] 看图 [sticker: ok] [image: C:\\Windows\\system32\\config\\SAM]' }]
+await report(event('发个表情', { message_id: 5555 }))
+await settle(2)
+const rich = sent[1]
+check('outbound is a segment array', Array.isArray(rich?.message), JSON.stringify(rich?.message))
+check('reply segment first, carrying the inbound id', rich?.message?.[0]?.type === 'reply' && rich.message[0].data.id === '5555', typesOf(rich?.message))
+check('sticker became an image segment', rich?.message?.some(s => s.type === 'image' && String(s.data.file).endsWith('ok.png')), JSON.stringify(rich?.message))
+check('text kept alongside segments', textsOf(rich?.message).includes('看图'), textsOf(rich?.message))
+check('path outside mediaRoots refused and logged', warnLog.slice(before).some(line => line.includes('refused directives') && line.includes('outside mediaRoots')), warnLog.slice(before).join(' | '))
+check('refused path did not reach the gateway', !String(JSON.stringify(rich?.message)).includes('system32'), JSON.stringify(rich?.message))
+
+console.log('\n5) group chats auto-quote')
+replies = [{ text: '收到' }]
+await report({ post_type: 'message', message_type: 'group', group_id: 222, user_id: 111, message_id: 900, message: [{ type: 'text', data: { text: '群里问' } }] })
+await settle(3)
+const groupReply = sent[2]
+check('group reply targets group_id as a number', groupReply?.group_id === 222 && groupReply?.user_id === undefined, JSON.stringify(groupReply))
+check('quote prepended without being asked', groupReply?.message?.[0]?.type === 'reply' && groupReply.message[0].data.id === '900', typesOf(groupReply?.message))
+
+console.log('\n6) transcript persists across turns')
+replies = [{ text: '第二答' }]
+await report(event('第二个问题', { message_id: 6001 }))
+await settle(4)
+const lastCall = llmCalls.at(-1)
+const thirdTurn = llmCalls.at(-1)
+check('history carries every prior private turn', thirdTurn?.messages?.length === 6, `messages=${thirdTurn?.messages?.length}`)
+check('previous answer is in context', lastCall?.messages?.some(m => m.role === 'assistant'), JSON.stringify(lastCall?.messages?.map(m => m.role)))
+check('transcript file written with a sanitized name', existsSync(path.join(config.historyDir, 'private_111.json')))
+
+console.log('\n7) retry and timeout policy')
+const sentBefore = sent.length
+replies = [{ status: 429 }, { text: '重试后成功' }]
+await report(event('重试我', { message_id: 7001 }))
+await settle(sentBefore + 1)
+check('429 retried and delivered', sent.at(-1) && textsOf(sent.at(-1).message).includes('重试后成功'), JSON.stringify(sent.at(-1)))
+const callsBefore = llmCalls.length
+const slow = { ...config, llm: { ...config.llm, timeoutMs: 200, retries: 3, retryDelayMs: 10 } }
+const slowRelay = relayModule.createRelay({ config: slow, token: TOKEN, log: quiet })
+replies = [{ delay: 600, text: '太慢了' }]
+await new Promise(resolve => {
+  const probe = http.createServer(slowRelay.handle)
+  probe.listen(0, '127.0.0.1', async () => {
+    const body = JSON.stringify(event('慢模型', { message_id: 8001 }))
+    await fetch(`http://127.0.0.1:${probe.address().port}/onebot`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-signature': sign(body) }, body })
+    await wait(900)
+    probe.close()
+    resolve()
+  })
+})
+check('timeout is not retried', llmCalls.length === callsBefore + 1, `extra calls=${llmCalls.length - callsBefore}`)
+
+server.close(); gateway.close(); llm.close()
+
+if (process.argv.includes('--real')) {
+  console.log('\n8) optional: one round trip against the configured real model')
+  const real = relayModule.loadConfig()
+  const realBaseline = { logs: warnLog.length }
+  if (!real.llm.model) { console.log('  skip: relay.config.json has no llm.model') }
+  else {
+    console.log('  note: --real shares one local engine with everything else on this box; if an agent')
+    console.log('        session is mid-turn this call queues behind it and may time out. It is a manual')
+    console.log('        smoke check, not a CI gate.')
+    const started = Date.now()
+    const realRelay = relayModule.createRelay({ config: { ...real, onebotUrl: config.onebotUrl, historyDir: path.join(tmp, 'real'), allowFrom: ['private:111'], llm: { ...real.llm, retries: 0, timeoutMs: Math.max(real.llm.timeoutMs ?? 90000, 180000) } }, token: TOKEN, log: quiet })
+    const realServer = await new Promise(resolve => { const s = http.createServer(realRelay.handle); s.listen(0, '127.0.0.1', () => resolve(s)) })
+    const realBody = JSON.stringify(event('用中文回我一句晚安，十个字以内', { message_id: 9101 }))
+    const response = await fetch(`http://127.0.0.1:${realServer.address().port}/onebot`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-signature': sign(realBody) }, body: realBody })
+    const baseline = sent.length
+    for (let i = 0; i < 240 && sent.length === baseline; i += 1) await wait(500)
+    realServer.close()
+    const reply = sent.at(-1)
+    const grew = sent.length > baseline
+    check(`real model replied (${Date.now() - started} ms)`, grew && response.status === 200 && /[\u4e00-\u9fff]/.test(textsOf(reply?.message) || ''), `grew=${grew} status=${response.status} reply=${JSON.stringify(textsOf(reply?.message))}`)
+    console.log(`       reply: ${JSON.stringify(textsOf(reply?.message))}`)
+    if (!grew) {
+      console.log('       --- new relay log lines for the real call ---')
+      console.log(warnLog.slice(realBaseline.logs).join('\n') || '       (none: the model call never completed)')
+    } else if (Date.now() - started > 30000) {
+      console.log('       slow, but delivered: the local engine was probably busy with another turn')
+    }
+  }
 }
 
-log('\n1) transport guards')
-check('GET rejected', (await fetch(baseUrl, { method: 'GET' })).status === 405)
-check('forged signature rejected with 401', (await report({ post_type: 'message', message_type: 'private', user_id: 111, message: [{ type: 'text', text: '假签名' }] }, { signature: false })).status === 401)
-check('no auth at all rejected with 401', (await report({ post_type: 'message', message_type: 'private', user_id: 111, message: [] }, { signature: false, bearer: false })).status === 401)
-check('bearer path also accepted', (await report({ post_type: 'notice', group_id: 222 }, { signature: false, bearer: true })).status === 200)
-
-log('\n2) allowlist still fail-closed')
-await report({ post_type: 'message', message_type: 'private', user_id: 999, message: [{ type: 'text', text: '陌生人' }] })
-await new Promise(resolve => setTimeout(resolve, 150))
-check('unknown sender produced no outbound message', sent.length === 0, JSON.stringify(sent))
-
-log('\n3) real round trip against the local model')
-const firstMs = await waited(async () => {
-  const result = await report({ post_type: 'message', message_type: 'private', user_id: 111, message: [{ type: 'text', data: { text: '用中文回我一句晚安，十个字以内' } }] })
-  check('signed webhook accepted with 200 {}', result.status === 200 && result.text === '{}', `status=${result.status}`)
-  for (let i = 0; i < 60 && sent.length === 0; i += 1) await new Promise(resolve => setTimeout(resolve, 500))
-})
-const reply = sent[0]
-check('one outbound send_msg', sent.length === 1, JSON.stringify(sent))
-check('outbound targets user_id as a number', reply?.user_id === 111 && reply?.group_id === undefined, JSON.stringify(reply))
-check('reply is non-empty Chinese text', typeof reply?.message === 'string' && /[\u4e00-\u9fff]/.test(reply.message) && reply.message.length > 1, JSON.stringify(reply?.message))
-check('reasoning text did not leak into the reply', !/思考|reasoning/i.test(reply?.message || ''), reply?.message)
-log(`       reply: ${JSON.stringify(reply?.message)}  (${firstMs} ms end-to-end)`)
-
-log('\n4) transcript persists across turns')
-await report({ post_type: 'message', message_type: 'private', user_id: 111, message: [{ type: 'text', data: { text: '我刚才让你说什么来着？' } }] })
-for (let i = 0; i < 60 && sent.length < 2; i += 1) await new Promise(resolve => setTimeout(resolve, 500))
-check('second reply arrived', sent.length === 2, `sent=${sent.length}`)
-check('the model remembered the first turn', /晚安/.test(sent[1]?.message || ''), JSON.stringify(sent[1]?.message))
-check('history file written for this chat', existsSync(path.join(sessions, 'private_111.json')))
-
-server.close()
-gateway.close()
-rmSync(sessions, { recursive: true, force: true })
-log(`\n${failures.length === 0 ? 'ALL CHECKS PASSED' : `${failures.length} CHECK(S) FAILED`}`)
-for (const failure of failures) log(' - ' + failure)
+rmSync(tmp, { recursive: true, force: true })
+console.log(`\n${failures.length === 0 ? 'ALL CHECKS PASSED' : `${failures.length} CHECK(S) FAILED`}`)
+for (const failure of failures) console.log(' - ' + failure)
+if (failures.length) {
+  console.log('\n--- relay log lines captured during the run ---')
+  console.log(warnLog.length ? warnLog.join('\n') : '(none)')
+  console.log(`--- send_msg seen: ${sent.length}, llm calls: ${llmCalls.length} ---`)
+}
 process.exit(failures.length === 0 ? 0 : 1)
