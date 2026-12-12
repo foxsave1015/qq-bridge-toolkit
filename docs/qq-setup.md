@@ -40,6 +40,9 @@ cp qq-bot/relay.config.example.json qq-bot/relay.config.json
 | `llm.model` / `llm.baseURL` | Your OpenAI-compatible endpoint. |
 | `llm.reasoningEffort` | Set `"none"` for chat. Measured on the local 125B: without it, 200 completion tokens went entirely to `reasoning_content` and `content` came back empty; with it, 0 reasoning tokens and a 1.4 s reply. |
 | `systemPrompt` | The entire personality. Nothing else is added — that is the point of the relay. |
+| `mediaRoots` / `stickerDirs` | Directories the model may pull images from. A path outside them is refused and logged — this is what stops a steered model from making the account upload local files. |
+| `quoteReplies` | `group` (default), `always`, or `never`: adds a reply segment referencing the inbound message id. |
+| `allowImageUrls` | Whether `[image: https://…]` is accepted. Default true. |
 | `maxReplyChars` | Reply truncation, default 600. |
 
 ## 3. One shared token

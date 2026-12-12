@@ -1,0 +1,28 @@
+# The repository is ASCII-plus-CJK text, LF line endings, two-space indentation in JS and YAML.
+# Windows contributors: git's autocrlf is the usual source of churn here, so this file states the rule.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+[*.{yml,yaml}]
+indent_size = 2
+
+# PowerShell scripts are read as ANSI by Windows PowerShell 5.1 unless the file carries a BOM, and the
+# local override file (scripts/local.ps1) holds non-ASCII paths. See docs/qq-setup.md.
+[*.ps1]
+charset = utf-8
+
+[*.md]
+trim_trailing_whitespace = false
+
+[*.py]
+max_line_length = off
+
+[*.json]
+indent_size = 2

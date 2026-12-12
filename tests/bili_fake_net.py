@@ -50,6 +50,25 @@ def load_script(path: Path, module_name: str):
 bili = load_script(READ_SCRIPT, "bili_read_client")
 bili_post = load_script(POST_SCRIPT, "bili_post_client")
 
+_REAL_URLOPEN = urllib.request.urlopen
+
+
+def block_network() -> None:
+    """Fail loudly if a test ever reaches a real transport instead of the injected fake one.
+
+    Without this, a forgotten injection would silently talk to bilibili.com: the suite would be slow,
+    nondeterministic, and would burn the user's IP against a risk-controlled endpoint.
+    """
+    def blocked(request, timeout=None, *args, **kwargs):
+        url = getattr(request, "full_url", request)
+        raise AssertionError(f"offline suite attempted a real request to {url}")
+
+    urllib.request.urlopen = blocked
+
+
+def restore_network() -> None:
+    urllib.request.urlopen = _REAL_URLOPEN
+
 
 def mixin_from_keys(img_key: str, sub_key: str) -> str:
     raw = img_key + sub_key

@@ -4,6 +4,26 @@ All notable changes to this repository. Dates are ISO 8601. The bridge follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and semantic versioning; the relay is versioned
 alongside it because the two share one test suite.
 
+## [1.3.0] - 2026-12-12
+
+### Added
+- Rich outbound replies from the relay: `[reply]`, `[at: <qq>|all]`, `[face: <id>]`,
+  `[sticker: <name>]`, `[image: <path>|<url>]` are parsed out of the model's text into OneBot 11
+  segments. Group replies are quoted automatically (`quoteReplies`).
+- Sticker library: a directory of images, optionally with `stickers.json` for names and tags; the
+  available names are injected into the system prompt so the model knows what it may emit.
+- `llm.apiKeyEnv` so hosted-provider keys stay out of config files, and a retry policy that handles
+  429/5xx and connection failures but never retries a timeout.
+- `scripts/probe-gateway-actions.mjs`: prints the gateway's real capability surface from its shipped
+  tables and code.
+- Tests that need no GPU: `tests/relay_test.mjs` runs against a scripted model server (26 checks),
+  `tests/outbound_test.mjs` covers the segment parser and path confinement (26 checks).
+- `.env.example` documenting `ONEBOT_TOKEN` and provider key variables.
+
+### Documented as out of scope
+- Posting QQ Zone dynamics. The gateway contains `SQQzoneSvc.shuoshuo` / `publishmood` internally but
+  exposes nothing of the sort to clients, so the relay does not pretend otherwise.
+
 ## [1.2.1] - 2026-12-12
 
 ### Fixed

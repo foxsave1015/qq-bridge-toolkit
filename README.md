@@ -10,12 +10,28 @@ Everything here is local-first: the model endpoint, the transcripts, and the tok
 
 | Piece | State |
 |---|---|
-| `qq-bot/qq_relay.mjs` — DSH-free relay | working, 14 checks pass against a real local model, ~0.5 s round trip |
+| `qq-bot/qq_relay.mjs` — DSH-free relay | working; 26 offline checks pass against a scripted model server, plus a measured round trip on a local 125B engine (~0.5 s) |
+| rich replies (image / sticker / quote / mention) | working; confined by a media-root whitelist, 26 parser checks |
 | `dsh-onebot-bridge/` — Harness plugin | working, 43 checks pass; route confirmed live on a running Harness |
 | Gateway wiring to LuckyLilliaBot v9.0.13 | installed and configured, event signing verified against the gateway's own source |
 | **End-to-end with a real QQ account** | **blocked**: logging a personal QQ number into any supported gateway requires a signing-service Auth Token, which is an external account we cannot obtain from here |
 
 The last line is the whole remaining distance. Everything up to it has been executed and measured.
+
+## What the bot can and cannot send
+
+Checked against the gateway's own shipped code (`node scripts/probe-gateway-actions.mjs`), not from memory:
+
+| Capability | Status | How |
+|---|---|---|
+| text, mentions, built-in QQ faces | works | `[at: 12345]`, `[at: all]`, `[face: 178]` |
+| images from a local library or by URL | works | `[sticker: thumbs-up]`, `[image: https://…]` |
+| quoting the message being answered | works | `[reply]`, automatic in groups |
+| voice, video, files, JSON cards, merged forwards | protocol supports them; the relay does not emit them yet | |
+| **posting to QQ Zone (空间动态)** | **not available** | the gateway has `SQQzoneSvc.*` calls internally, but exposes no such action over OneBot 11, Satori `internal/*`, or the native surface |
+
+Local image paths are refused unless they sit under a configured `mediaRoots`. That is a security
+boundary, not a convenience: the parsed text comes from a model anyone on QQ can steer.
 
 ## Layout
 

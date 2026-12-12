@@ -9,11 +9,15 @@
     "node": ">=22.13.0"
   },
   "scripts": {
-    "test": "npm run test:relay && npm run test:bridge",
+    "test": "npm run test:outbound && npm run test:relay && npm run test:bridge",
+    "test:outbound": "node tests/outbound_test.mjs",
     "test:relay": "node tests/relay_test.mjs",
+    "test:relay:real": "node tests/relay_test.mjs --real",
     "test:bridge": "node .bridge-test/harness.mjs",
     "handshake": "node tests/relay_handshake.mjs",
     "relay": "node qq-bot/qq_relay.mjs",
+    "release": "node scripts/build-release.mjs",
+    "probe:gateway": "node scripts/probe-gateway-actions.mjs",
     "check:bundle": "python tests/bundle_check.py dsh-onebot-bridge"
   },
   "workspaces": [

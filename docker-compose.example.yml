@@ -1,0 +1,57 @@
+# Relay + gateway on one network, to show the one thing people get wrong in containers: 127.0.0.1 inside a
+# container is that container's own loopback. Nothing in this file may point at 127.0.0.1 across a service
+# boundary - the relay names the gateway service, and the gateway names the relay service.
+#
+#   QQ account <-> gateway (OneBot 11) <-> relay <-> model endpoint
+#
+# The gateway service is a PLACEHOLDER, not a recommendation. This repository has only ever been run
+# against the LuckyLilliaBot zip on Windows (scripts/install-llbot.ps1); no gateway *image* has been
+# installed or verified here, so treat everything under "gateway" as unverified wiring you must fill in
+# with a gateway you trust. Do not pull a "SnowLuma" image because a search result offered one:
+# docs/findings.md records why every SnowLuma repository on GitHub is a third-party mirror.
+#
+# Before `docker compose up`:
+#   1. Save the relay config as ./relay.config.container.json (same directory as this file) with
+#      "listenHost": "0.0.0.0" and "onebotUrl": "http://gateway:3000". It holds no secret, so it is
+#      mountable read-only; do add that filename to .gitignore if you keep it in the tree.
+#   2. Put ONEBOT_TOKEN in the environment or in a .env next to this file. The relay reads the process
+#      environment first, so no $DSH_HOME/.env is needed in a container.
+#
+# Copy this file to docker-compose.yml and edit, or: docker compose -f docker-compose.example.yml up
+
+services:
+  relay:
+    build: .
+    image: qq-bridge-toolkit-relay
+    restart: unless-stopped
+    environment:
+      ONEBOT_TOKEN: ${ONEBOT_TOKEN:?ONEBOT_TOKEN must be set in the environment or in compose's .env}
+    volumes:
+      - ./relay.config.container.json:/app/qq-bot/relay.config.json:ro
+      # Transcripts survive a container replace; the image user owns this path (see Dockerfile --chown).
+      - relay-sessions:/app/qq-bot/sessions
+    ports:
+      # Only needed if something outside compose posts events here. Publishing it makes the relay
+      # reachable from the network: keep the token strong, and prefer the gateway's own connection.
+      - '127.0.0.1:3200:3200'
+
+  gateway:
+    # Replace with the OneBot 11 gateway you actually run. Unverified in this repository.
+    image: REPLACE-WITH-YOUR-ONEBOT11-GATEWAY-IMAGE
+    restart: unless-stopped
+    environment:
+      ONEBOT_TOKEN: ${ONEBOT_TOKEN:?same value as the relay}
+    # The two directions, both by service name:
+    #   gateway HTTP server  -> the relay POSTs send_msg to http://gateway:3000
+    #   gateway webhook POST -> the gateway sends events to http://relay:3200/onebot
+    # For LuckyLilliaBot those are its onebot11 plugin's `http` and `http-post` connections; the webhook
+    # arrives signed as X-Signature: sha1=<HMAC-SHA1 of the raw body> with no Authorization header, which
+    # is the form the relay accepts. scripts/set-ob11-token.mjs writes that pair for a Windows install.
+    # Logging a personal QQ number in still needs a signing-service Auth Token: containers do not change
+    # that, and the gateway keeps port 3000 closed until an account is active.
+    ports:
+      - '127.0.0.1:3080:3080'   # gateway WebUI, reach it from the host to log in
+      - '127.0.0.1:3000:3000'   # OneBot 11 HTTP server, if you also drive it from the host
+
+volumes:
+  relay-sessions:

@@ -50,6 +50,15 @@ XML_ROUTE = "comment.bilibili.com/67890.xml"
 SUBTITLE_ROUTE = "aisubtitle.hdslb.com/bfs/ai_subtitle/prod/x"
 
 
+def setUpModule():
+    """Prove the suite is offline: any accidental real request raises instead of dialling out."""
+    bili_fake_net.block_network()
+
+
+def tearDownModule():
+    bili_fake_net.restore_network()
+
+
 def iso_utc(epoch: int) -> str:
     return datetime.datetime.fromtimestamp(epoch, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -95,6 +104,18 @@ class Harness(unittest.TestCase):
         handle.close()
         self.addCleanup(os.unlink, handle.name)
         return handle.name
+
+
+class TestTheSuiteIsOffline(Harness):
+    def test_a_forgotten_injection_cannot_reach_the_network(self):
+        previous = os.environ.pop("BILI_DEBUG", None)
+        try:
+            res = run(bili, ["--sleep", "0.11", "view", "--bvid", "BV1xx411c7mD"])
+        finally:
+            if previous is not None:
+                os.environ["BILI_DEBUG"] = previous
+        self.assertEqual(res.code, EXIT_UNEXPECTED)
+        self.assertIn("offline suite attempted a real request", res.stderr)
 
 
 class TestWbiSigning(Harness):
@@ -859,10 +880,14 @@ class TestCliContract(Harness):
                         raise AssertionError(f"{skill}: example {line!r} no longer parses "
                                              f"(exit {signal.code})")
                 else:
+                    routes = {"/x/web-interface/view": {"code": 0, "message": "0",
+                                                        "data": {"aid": 12345}}}
                     res = run(bili_fake_net.bili_post, argv[2:],
-                              http=FakeHttp(), sleeper=lambda seconds: None)
+                              http=FakeHttp(routes), sleeper=lambda seconds: None)
                     self.assertNotIn("usage:", res.stderr,
                                      f"{skill}: example {line!r} is no longer a valid command line")
+                    self.assertNotEqual(res.code, EXIT_UNEXPECTED,
+                                        f"{skill}: example {line!r} crashed: {res.stderr}")
 
     def test_poster_examples_name_a_cookie_file_only_for_a_real_send(self):
         """The dry-run default is a safety property: a documented send must show where the cookie is."""

@@ -34,6 +34,15 @@ SECRET_SESSDATA = "SECRETSESSDATAvalue1234567890"
 SECRET_JCT = "SECRETJCTvalue0987654321"
 
 
+def setUpModule():
+    """Nothing here may send a comment or fetch a page: the transport is always replaced."""
+    bili_fake_net.block_network()
+
+
+def tearDownModule():
+    bili_fake_net.restore_network()
+
+
 class FakeHttp:
     """Stand-in for bili_post.Http: routes GET paths to payloads and records POST bodies."""
 
@@ -83,10 +92,12 @@ class PosterCase(unittest.TestCase):
         self.addCleanup(os.unlink, handle.name)
         return handle.name
 
-    def go(self, argv, http=None, cookie=None):
+    def go(self, argv, http=None, cookie_text=None, cookie_path=None):
         argv = list(argv)
-        if cookie is not None:
-            argv[0:0] = ["--cookie-file", cookie if isinstance(cookie, str) else self.cookie_file(cookie)]
+        if cookie_text is not None:
+            argv[0:0] = ["--cookie-file", self.cookie_file(cookie_text)]
+        elif cookie_path is not None:
+            argv[0:0] = ["--cookie-file", cookie_path]
         return run(bili_post, argv, http=http or self.http, sleeper=self.sleeper)
 
 
@@ -141,12 +152,12 @@ class TestLocalRefusals(PosterCase):
 
     def test_an_unreadable_cookie_file_is_reported_not_crashed(self):
         missing = str(Path(tempfile.gettempdir()) / "bili-post-cookie-missing.txt")
-        res = self.go(["--aid", "999", "--message", "hello", "--yes"], cookie=missing)
+        res = self.go(["--aid", "999", "--message", "hello", "--yes"], cookie_path=missing)
         self.assertEqual(res.code, EXIT_REFUSED)
         self.assertIn("cannot read cookie file", res.stderr)
 
     def test_a_cookie_file_with_no_pairs_is_reported(self):
-        res = self.go(["--aid", "999", "--message", "hello", "--yes"], cookie="just-some-text")
+        res = self.go(["--aid", "999", "--message", "hello", "--yes"], cookie_text="just-some-text")
         self.assertEqual(res.code, EXIT_REFUSED)
         self.assertIn("holds no `name=value` pairs", res.stderr)
 
@@ -159,7 +170,7 @@ class TestSendOutcomes(PosterCase):
     def send(self, payload, argv=None):
         self.http.post = payload
         return self.go(argv or ["--aid", "12345", "--message", "hello", "--yes"],
-                       cookie=f"SESSDATA={SECRET_SESSDATA}; bili_jct={SECRET_JCT}")
+                       cookie_text=f"SESSDATA={SECRET_SESSDATA}; bili_jct={SECRET_JCT}")
 
     def test_a_captcha_stops_the_run_and_points_at_a_browser(self):
         res = self.send({"code": 12015, "message": "captcha required"})
@@ -191,7 +202,7 @@ class TestSendOutcomes(PosterCase):
     def test_a_send_request_failure_exits_3(self):
         self.send(bili_post.SendError("connection reset", EXIT_REQUEST, "transport"))
         res = self.go(["--aid", "12345", "--message", "hello", "--yes"],
-                      cookie=f"SESSDATA={SECRET_SESSDATA}; bili_jct={SECRET_JCT}")
+                      cookie_text=f"SESSDATA={SECRET_SESSDATA}; bili_jct={SECRET_JCT}")
         self.assertEqual(res.code, EXIT_REQUEST)
         self.assertIn("connection reset", res.stderr)
 
@@ -199,7 +210,7 @@ class TestSendOutcomes(PosterCase):
         self.send(bili_post.SendError("x/v2/reply/add answered with something that is not JSON",
                                       EXIT_REQUEST, "malformed"))
         res = self.go(["--aid", "12345", "--message", "hello", "--yes"],
-                      cookie=f"SESSDATA={SECRET_SESSDATA}; bili_jct={SECRET_JCT}")
+                      cookie_text=f"SESSDATA={SECRET_SESSDATA}; bili_jct={SECRET_JCT}")
         self.assertEqual(res.code, EXIT_REQUEST)
         self.assertIn("not JSON", res.stderr)
 
@@ -211,7 +222,7 @@ class TestReadBackVerification(PosterCase):
         self.http.get_routes[FLAT_PATH] = flat_feed([])
 
     def send(self, argv):
-        return self.go(argv, cookie=f"SESSDATA={SECRET_SESSDATA}; bili_jct={SECRET_JCT}")
+        return self.go(argv, cookie_text=f"SESSDATA={SECRET_SESSDATA}; bili_jct={SECRET_JCT}")
 
     def test_a_nested_reply_is_found_under_the_root_it_replied_to(self):
         self.accepted(rpid=999, replies=[{"rpid": 999, "member": {"uname": "me"},
@@ -261,8 +272,8 @@ class TestReadBackVerification(PosterCase):
 
 class TestIdResolution(PosterCase):
     def send_with_bvid(self):
-        cookie = self.cookie_file()
-        return self.go(["--bvid", "BV1xx411c7mD", "--message", "hello", "--yes"], cookie=cookie)
+        return self.go(["--bvid", "BV1xx411c7mD", "--message", "hello", "--yes"],
+                       cookie_text=f"SESSDATA={SECRET_SESSDATA}; bili_jct={SECRET_JCT}")
 
     def test_a_video_that_does_not_exist_names_the_code(self):
         self.http.get_routes[VIEW_PATH] = {"code": 62002, "message": "not found", "data": None}

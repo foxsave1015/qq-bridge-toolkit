@@ -1,0 +1,159 @@
+name: CI
+
+# Everything here is offline by design: the two harnesses use a mock OneBot 11 server and a scripted model
+# server, so CI proves the transport guards, the auth forms, the allowlist, the segment shapes and the
+# packaging rules without a GPU, a QQ account or a model endpoint.
+#
+# What CI deliberately does NOT run:
+#   node tests/relay_test.mjs --real     needs a reachable OpenAI-compatible endpoint (locally: 127.0.0.1:8080)
+#   node tests/relay_handshake.mjs       needs a *running* relay with a token in its environment
+#   scripts/install-llbot.ps1            downloads ~77 MB of third-party gateway and writes into vendor/
+#   scripts/qq-stack.ps1 start           starts the gateway and the relay as background processes
+# Run those by hand on a machine that has the gateway and an endpoint; docs/qq-setup.md step 5 is the order.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: [20, 22, 24]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # No dependency cache is configured on purpose: the relay, the scripts and the harnesses use only Node
+      # built-ins, and the repository ships no lockfile to key a cache on. npm install would be a no-op.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Syntax-check every JavaScript file
+        shell: bash
+        run: |
+          node <<'NODE'
+          const { spawnSync } = require('node:child_process')
+          const { readdirSync } = require('node:fs')
+          const path = require('node:path')
+          const skip = new Set(['.git', 'node_modules', 'vendor', 'dist', 'sessions'])
+          const files = []
+          ;(function walk (dir) {
+            for (const entry of readdirSync(dir, { withFileTypes: true })) {
+              if (entry.isDirectory()) { if (!skip.has(entry.name)) walk(path.join(dir, entry.name)) }
+              else if (/\.(js|mjs|cjs)$/.test(entry.name)) files.push(path.join(dir, entry.name))
+            }
+          } '.')
+          const bad = []
+          for (const file of files) {
+            const result = spawnSync(process.execPath, ['--check', file], { stdio: 'inherit' })
+            if (result.status !== 0) bad.push(file)
+          }
+          console.log(`node --check: ${files.length - bad.length}/${files.length} files parsed`)
+          if (bad.length) { console.error('failed: ' + bad.join(', ')); process.exit(1) }
+          NODE
+
+      - name: Bridge harness (44 checks, mock gateway)
+        shell: bash
+        run: |
+          # The harness drives .bridge-test/index.js, which imports @deepseek-ai/dsh-brand and
+          # @deepseek-ai/dsh-llm. Those two resolve to one-line test stubs under .bridge-test/node_modules,
+          # and node_modules/ is gitignored, so a clean checkout has to materialize them. The stubs mirror the
+          # documented contract only; they are not the real packages and never ship to users.
+          if [ ! -f .bridge-test/node_modules/@deepseek-ai/dsh-brand/lib/index.js ]; then
+            mkdir -p .bridge-test/node_modules/@deepseek-ai/dsh-brand/lib \
+                     .bridge-test/node_modules/@deepseek-ai/dsh-llm/lib
+            printf '%s\n' 'export function brandString (value) { return value }' \
+              > .bridge-test/node_modules/@deepseek-ai/dsh-brand/lib/index.js
+            printf '%s\n' \
+              'let counter = 0' \
+              'export function createUserMessage (input) {' \
+              "  return { ...input, id: 'msg-' + (++counter), role: 'user' }" \
+              '}' \
+              'export function * expandAssistantStream (stream) {' \
+              '  for (const chunk of stream || []) yield { chunk }' \
+              '}' \
+              > .bridge-test/node_modules/@deepseek-ai/dsh-llm/lib/index.js
+            printf '%s\n' '{"name":"@local/dsh-brand","version":"0.0.0-stub","type":"module","main":"lib/index.js"}' \
+              > .bridge-test/node_modules/@deepseek-ai/dsh-brand/package.json
+            printf '%s\n' '{"name":"@local/dsh-llm","version":"0.0.0-stub","type":"module","main":"lib/index.js"}' \
+              > .bridge-test/node_modules/@deepseek-ai/dsh-llm/package.json
+          fi
+          node .bridge-test/harness.mjs
+
+      - name: Relay test suite (offline: mock gateway + scripted model server)
+        shell: bash
+        run: node tests/relay_test.mjs
+        # No --real here: CI has nothing on 127.0.0.1:8080. Add it in a self-hosted runner job if you have
+        # a model endpoint there, and expect the latency line in the output.
+
+      - name: Byte-compile the Python helpers
+        shell: bash
+        run: |
+          python <<'PY'
+          import py_compile, pathlib, sys
+          skip = {'.git', 'node_modules', 'vendor', 'dist', 'sessions'}
+          files = sorted(str(p) for p in pathlib.Path('.').rglob('*.py') if not skip & set(p.parts))
+          for f in files:
+              py_compile.compile(f, doraise=True)
+          print(f'py_compile: {len(files)} files ok')
+          PY
+
+      - name: Build the release packages (assertions inside the script)
+        shell: bash
+        run: node scripts/build-release.mjs
+
+      - name: Unpack and verify the archives (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          unzip -tq dist/*-lite.zip
+          unzip -tq dist/*-full.zip
+          mkdir -p /tmp/lite && unzip -q dist/*-lite.zip -d /tmp/lite
+          sh -n /tmp/lite/setup.sh                       # the generated installer parses
+          node --check /tmp/lite/scripts/setup-config.mjs
+          ls /tmp/lite
+          # Nothing secret-shaped may come out of the unzip either, independent of the build script's own check.
+          if find /tmp/lite -name 'vendor' -o -name 'node_modules' -o -name 'handoff.md' \
+             -o -name 'relay.config.json' -o -name '.env' -o -name 'local.ps1' | grep .; then
+            echo 'forbidden path found in the lite package' >&2; exit 1
+          fi
+
+      - name: Unpack and verify the archives (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'stop'
+          $lite = Join-Path $env:RUNNER_TEMP 'lite'
+          $full = Join-Path $env:RUNNER_TEMP 'full'
+          Expand-Archive -Path (Get-Item dist/*-lite.zip).FullName -DestinationPath $lite -Force
+          Expand-Archive -Path (Get-Item dist/*-full.zip).FullName -DestinationPath $full -Force
+          "lite:  $((Get-ChildItem $lite -Recurse -File).Count) files"
+          "full:  $((Get-ChildItem $full -Recurse -File).Count) files"
+          # Parse the generated PowerShell installer without executing it.
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $lite 'setup.ps1'), [ref]$null, [ref]$errors)
+          if ($errors) { $errors | ForEach-Object { "setup.ps1: $_" }; exit 1 }
+          node --check (Join-Path $lite 'scripts/setup-config.mjs')
+          foreach ($bad in @('vendor', 'node_modules', 'handoff.md', 'relay.config.json', 'local.ps1')) {
+            if (Get-ChildItem $lite -Recurse -Force -Filter $bad -ErrorAction SilentlyContinue) {
+              "forbidden path in the lite package: $bad"; exit 1
+            }
+          }
+          Get-ChildItem dist
