@@ -78,6 +78,20 @@ they cannot be renamed or moved without re-linking. See [CONTRIBUTING.md](CONTRI
   archived three days after it opened — details and evidence in [docs/findings.md](docs/findings.md).
 - For the Harness route: DeepSeek Harness Desktop or CLI with a profile you can patch.
 
+## Packages
+
+Three archives on every [release](https://github.com/foxsave1015/qq-bridge-toolkit/releases), with `SHA256SUMS.txt`:
+
+| package | contents | who it is for |
+|---|---|---|
+| **easy**(懒人包) | the relay, the scripts, and a Chinese first-read guide (`SETUP.md`) | you want to run it, not read a repository |
+| **lite** | same payload, English guide | you want to run it and will read the docs |
+| **full** | the whole tree including the 13 test suites and the Harness bundles | you want to verify the claims yourself |
+
+All three are built by `node scripts/build-release.mjs` from this repository, refuse to publish if a document
+is missing or a binary sneaks in, and are byte-reproducible under a pinned `--stamp`. Unpack what you download
+and check it against `SHA256SUMS.txt` before running anything; `docs/releases.md` explains why.
+
 ## Quick start
 
 ```sh
