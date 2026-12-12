@@ -19,19 +19,28 @@ python scripts/bili.py view --bvid BV1GJ411x7h7
 python scripts/bili.py danmaku --bvid BV1GJ411x7h7 --top 10
 python scripts/bili.py comments --bvid BV1GJ411x7h7 --top 10
 python scripts/bili.py search --keyword 'LLM agent 教程' --top 5
+python scripts/bili.py search --keyword 'LLM agent 教程' --format json
 python scripts/bili.py subtitles --bvid BV1GJ411x7h7 --lang zh-CN --cookie-file <path>
+python scripts/bili.py user-videos --mid 1 --top 10
 ```
 
+Replace `--mid 1` with the mid printed by `view` (`up: <name> (mid <n>)`); `1` is a placeholder, not a
+working account. `user-videos` is a known high risk-control call: see the limits below.
+
 Shared options (`--top`, `--max-chars`, `--format json`, `--sleep`, `--cookie-file`) work before or
-after the subcommand. `--format json` emits machine-readable rows for the pieces you then aggregate.
+after the subcommand. For `search` and `user-videos`, `--format json` writes exactly one JSON document
+to stdout (with `ok`, `count`, `classification`, and `warnings`) and moves the prose to stderr, so the
+document parses without trimming. The older subcommands keep appending a JSON block after their
+markdown sections.
 
 ## Capability limits measured on this endpoint set
 
 Read these before you conclude anything from a short result:
 
 - **Danmaku**: the `comment.bilibili.com/{cid}.xml` feed returns roughly the most recent ~1200 items,
-  not all of them. The video may report 150k danmaku; your sample is 1200. The script prints the
-  count it actually got — say "in the fetched sample" when you characterize it.
+  not all of them. The video may report 150k danmaku; your sample is 1200. The script prints the count
+  it actually got and adds a `feed cap` line when it reaches that ceiling — say "in the fetched sample"
+  when you characterize it.
 - **Comments**: a WBI-**signed** request pages the feed at 20 comments per page (measured: 40 across
   2 pages, `is_end=false`), and reply floors are readable anonymously once signed (one comment
   reported 2331 replies, its first 10 fetched). **Unsigned** is a different story: only about the top
@@ -47,7 +56,19 @@ Read these before you conclude anything from a short result:
   right after listing it rather than caching the URL. AI subtitles arrive as their own language
   entries — there is no separate translate call to build.
 - **Search**: signed (WBI) with an unsigned retry. An empty result list can also mean risk control, so
-  retry once before reporting "no videos found".
+  retry once before reporting "no videos found". If the signed attempt is refused by risk control the
+  unsigned retry is skipped on purpose: a second request at the same moment widens the block.
+- **Uploader video list (`user-videos`)**: a known high risk-control capability, not a normal one, and
+  its availability from any given network is **unverified**. `x/space/wbi/arc/search` has been observed
+  returning `-412` / `-352` here even with a valid WBI signature. A browser also sends
+  device-fingerprint parameters (`dm_img_list`, `dm_img_str`, `dm_cover_img_str`); this client does not
+  send them and will not forge them. It makes one request by default (`--pages 1`, `--retries 0`), a
+  risk-control answer is never retried, and the output separates the outcomes: **risk control** (with
+  the cooldown note), **bad parameters**, and **an actually empty list**. An empty `vlist` while the
+  endpoint still reports a non-zero total is called an anomaly, not "the uploader has no videos". The
+  failure output states how many requests reached that endpoint (`requests_to_endpoint` in JSON), so you
+  can show the user that the run did not hammer it. If this fails, report the refusal and fall back to
+  `search`; do not raise `--pages` or `--retries`.
 - **Risk control**: `-352` / `-412` mean the request was rejected as automated, `-799` / `-509` mean
   flooding, and `-403` on a comment feed usually means the signature or the permissions behind it are
   not accepted. A **rejected signature can also arrive as `code 0` with a `v_voucher` field**, which
@@ -55,6 +76,22 @@ Read these before you conclude anything from a short result:
   whole IP or device fingerprint is cooled down for a while, so **do not retry in a loop, keep
   `--sleep` at 1.5s or above, and never add cookies, headers, or fingerprint values to evade a
   block** — report the block to the user instead.
+
+## Exit codes
+
+Every failure prints one line naming the endpoint and the code, and returns a distinct status. These
+paths are checked offline by `tests/bili_offline_test.py`, not against the live API.
+
+| code | meaning |
+|---|---|
+| 0 | success |
+| 2 | local configuration or arguments: cookie file unreadable or empty, no `--bvid`/`--aid`, no target for `user-videos`; argparse usage errors land here too |
+| 3 | the endpoint answered with a non-zero code, or with something that is not the expected shape |
+| 4 | this capability needs data the run does not have: no cookie, no subtitles listed, empty transcript |
+| 5 | risk control: `-352` / `-412` / `-799` / `-509`, or `code 0` with a `v_voucher` |
+| 6 | transport: DNS, TLS, timeout, HTTP error status, oversized response |
+| 7 | unexpected internal error; set `BILI_DEBUG=1` and re-run for the traceback |
+| 130 | interrupted (Ctrl-C); anything already printed is a partial result |
 
 ## Compliance
 
@@ -67,6 +104,8 @@ change without notice, and governed by Bilibili's terms.
 This client is read-only and will stay that way: no posting, commenting, liking, or uploading, and no
 audio or video download. It also does not solve captchas, forge device fingerprints, or work around
 `v_voucher` challenges — when Bilibili blocks a request, the correct action is to stop and say so.
+That is why `user-videos`, the one endpoint that expects fingerprint parameters, is documented as
+expected to fail rather than made to work.
 Content you read is still someone's work: quote and summarize within the user's purpose, and do not
 reproduce a transcript wholesale or republish it.
 

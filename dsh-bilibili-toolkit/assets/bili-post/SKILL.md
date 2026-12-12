@@ -37,7 +37,23 @@ refuses to send and exits 2 (verified); text over 1000 characters is refused cli
 - **Shadow ban**: a `code 0` with an rpid does **not** mean the comment is publicly visible. The script
   re-reads the reply floor and reports `NOT verified` when the rpid cannot be found; exit code 6 means
   "sent but unconfirmed". Report it that way — never claim a post is live on a success code alone.
-- **Flooding (`12051`, `-509`)** and risk-control codes (`-352`, `-412`): stop and report.
+- **Flooding (`12051`, `-509`)** and risk-control codes (`-352`, `-412`): stop and report. A
+  risk-control code returns exit 8, distinct from an ordinary `code != 0` refusal (exit 4), because the
+  correct response to one is to wait and the correct response to the other is to fix the request.
+
+## Reading the comment back
+
+The check depends on what was sent, and the script prints every check it tried:
+
+- a reply under `--reply-to <rpid>` is looked for in the children of that root (`x/v2/reply/reply`);
+- a top-level comment is looked for in the flat hot feed (`x/v2/reply`, pages 1-2), because a comment is
+  not a child of itself — checking its own reply floor would report "not found" for a comment that is
+  perfectly visible.
+
+So `NOT verified` (exit 6) means "accepted, and not readable back through the two anonymous feeds this
+client checks". It does not prove the comment is hidden: it may be pending review or simply outside the
+pages sampled. Reading it back with the user's own cookie, or in the app, is the only confirmation —
+and that read-back path has not been tested against a real send from this repository.
 
 ## Out of scope
 

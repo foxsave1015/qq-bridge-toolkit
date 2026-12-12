@@ -13,6 +13,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import re
 import sys
 import urllib.error
@@ -39,13 +40,22 @@ MIXIN_TAB = [
 
 
 def load_script(path: Path, module_name: str):
-    """Import a skill script by file path: the two scripts share no package and must stay standalone."""
+    """Import a skill script by file path: the two scripts share no package and must stay standalone.
+
+    The source is compiled here instead of going through SourceFileLoader, because that loader writes a
+    `__pycache__` next to the script — inside the package the bundle would then ship stray bytecode.
+    """
     spec = importlib.util.spec_from_file_location(module_name, path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[module_name] = module
-    spec.loader.exec_module(module)
+    code = compile(path.read_text(encoding="utf-8"), str(path), "exec")
+    exec(code, module.__dict__)
     return module
 
+
+# Belt and braces with the explicit compile() above: nothing this process imports should leave cached
+# bytecode inside the package directory, because that is what the bundle ships.
+sys.dont_write_bytecode = True
 
 bili = load_script(READ_SCRIPT, "bili_read_client")
 bili_post = load_script(POST_SCRIPT, "bili_post_client")
@@ -68,6 +78,23 @@ def block_network() -> None:
 
 def restore_network() -> None:
     urllib.request.urlopen = _REAL_URLOPEN
+
+
+_SAVED_ENV: dict = {}
+
+
+def isolate_environment(names=("BILI_COOKIE_FILE", "BILI_DEBUG")) -> None:
+    """Drop the host variables these scripts read, so a developer's own cookie file cannot change a result."""
+    for name in names:
+        _SAVED_ENV[name] = os.environ.pop(name, None)
+
+
+def restore_environment() -> None:
+    for name, value in _SAVED_ENV.items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
 
 
 def mixin_from_keys(img_key: str, sub_key: str) -> str:

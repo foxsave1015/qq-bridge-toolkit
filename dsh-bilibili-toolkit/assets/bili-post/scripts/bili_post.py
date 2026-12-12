@@ -57,7 +57,6 @@ BLOCK_CODES = {
 }
 
 EXIT_OK = 0
-EXIT_USAGE = 1
 EXIT_REFUSED = 2
 EXIT_REQUEST = 3
 EXIT_NOT_SENT = 4
@@ -226,8 +225,9 @@ def main(argv: list, http: Http | None = None, sleeper=None) -> int:
     parser.add_argument("--parent", type=int, help="Parent rpid for a nested reply.")
     parser.add_argument("--yes", action="store_true", help="Actually send. Without it nothing is posted.")
     args = parser.parse_args(argv)
-    http = http or Http()
-    sleeper = sleeper or time.sleep
+    # Explicit None checks: a fake transport or a recording sleeper can be falsy before it is used.
+    http = Http() if http is None else http
+    sleeper = time.sleep if sleeper is None else sleeper
 
     if not args.bvid and not args.aid:
         parser.error("pass --bvid or --aid")
@@ -238,7 +238,11 @@ def main(argv: list, http: Http | None = None, sleeper=None) -> int:
         print(f"Refusing to send: {len(text)} characters exceeds the {MAX_MESSAGE_CHARS} character limit.")
         return EXIT_REFUSED
 
-    cookie = load_cookie(args.cookie_file)
+    try:
+        cookie = load_cookie(args.cookie_file)
+    except SendError as error:
+        log(f"error: {error} (exit {error.exit_code})")
+        return error.exit_code
     missing = [name for name in ("SESSDATA", "bili_jct") if not cookie.get(name)]
     if missing and args.yes:
         print("A real send needs these cookies, which are missing: " + ", ".join(missing))

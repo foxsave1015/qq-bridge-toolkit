@@ -18,6 +18,11 @@ Exit codes:
  130 interrupted by the user (Ctrl-C)
 
 argparse reports its own usage errors (unknown flag, missing required flag) with exit code 2.
+
+Kept as one file on purpose: the skill ships a single script an agent runs or copies without installing
+a package, so there is no import path to explain. The pieces are WBI signing (`sign_params`,
+`Client.signed`), transport (`Client.get`, `decompress_body`, `describe`), and one `cmd_*` handler per
+subcommand.
 """
 
 from __future__ import annotations
@@ -80,7 +85,6 @@ MIN_SLEEP = 0.1
 DEFAULT_SLEEP = 1.5
 
 EXIT_OK = 0
-EXIT_USAGE = 1
 EXIT_CONFIG = 2
 EXIT_API = 3
 EXIT_UNAVAILABLE = 4
@@ -90,7 +94,8 @@ EXIT_UNEXPECTED = 7
 EXIT_INTERRUPTED = 130
 
 COOLDOWN_NOTE = ("after a risk-control code the whole IP or device fingerprint is cooled down for a "
-                 "while: wait several minutes, keep --sleep at 1.5s or more, and do not retry in a loop")
+                 "while: wait several minutes, keep --sleep at 1.5s or more, and do not retry in a loop "
+                 "because retrying harder widens the block instead of clearing it")
 
 
 def log(message: str) -> None:
@@ -235,8 +240,10 @@ class Client:
                 f"{COOLDOWN_NOTE}")
             sleep = MIN_SLEEP
         self.sleep = sleep
-        self.opener = opener or default_opener
-        self.sleeper = sleeper or time.sleep
+        # Explicit None checks: a recorder object that defines __len__ is falsy while empty, and
+        # `or` would then silently swap the real transport and the real sleep back in.
+        self.opener = default_opener if opener is None else opener
+        self.sleeper = time.sleep if sleeper is None else sleeper
         self._wbi_keys: tuple[str, str] | None = None
         self.requests = 0
         self.headers = dict(BASE_HEADERS)
@@ -421,6 +428,11 @@ def cmd_danmaku(client: Client, args) -> int:
     cid = args.cid or data.get("cid")
     xml_url = f"https://comment.bilibili.com/{cid}.xml"
     text = client.get(xml_url, raw_body=True)
+    head = text.lstrip()
+    if head[:15].lower().startswith("<!doctype html") or head[:5].lower() == "<html":
+        raise ApiError(f"{describe(xml_url)} served an HTML page instead of danmaku XML: this is what a "
+                       "risk-control or login interstitial looks like on this endpoint", xml_url,
+                       kind="malformed")
     try:
         root = ET.fromstring(text)
     except ET.ParseError as error:
@@ -610,8 +622,7 @@ def cmd_comments(client: Client, args) -> int:
           f"{str(cursor_end).lower()}` after {pages} page(s), so deeper pages exist unless that is true")
     print("- availability of the two feeds varies with IP and risk state: one has been observed "
           "returning -403 where the other returns data, which is why both are tried")
-    print(f"- keep --sleep at {DEFAULT_SLEEP}s or more: {COOLDOWN_NOTE}, and retrying harder widens "
-          "the block instead of clearing it")
+    print(f"- keep --sleep at {DEFAULT_SLEEP}s or more: {COOLDOWN_NOTE}")
     print("- nothing here evades risk control; if the endpoint blocks the run, report that to the user")
     if not rows and stop_code is not None:
         log(f"error: no comments could be fetched; every attempt was refused (exit {stop_code})")
@@ -784,7 +795,7 @@ def user_video_row(item) -> dict:
     }
 
 
-def fetch_space_page(client: Client, mid: int, page: int, args) -> dict:
+def fetch_space_page(client: Client, mid: int, page: int, args, counter: dict) -> dict:
     """One signed request for one page. Retries only transport failures, never a risk-control refusal."""
     params = client.signed({"mid": mid, "pn": page, "ps": args.ps, "order": args.order, "platform": "web"})
     attempts = max(args.retries, 0) + 1
@@ -792,6 +803,7 @@ def fetch_space_page(client: Client, mid: int, page: int, args) -> dict:
     for attempt in range(attempts):
         if attempt:
             log(f"retry {attempt}/{attempts - 1} after a transport failure on {describe(SPACE_ARC_URL)}")
+        counter["requests"] += 1
         try:
             return client.get(SPACE_ARC_URL, params) or {}
         except TransportError as error:
@@ -813,11 +825,11 @@ def cmd_user_videos(client: Client, args) -> int:
         log(f"mid {mid} resolved from {video.get('bvid') or args.aid}")
     args.ps = min(max(args.ps, 1), 50)
     pages = min(max(args.pages, 1), 10)
-    rows, total, fetched_pages = [], None, 0
+    rows, total, fetched_pages, counter = [], None, 0, {"requests": 0}
     failure = None
     for index in range(pages):
         try:
-            data = fetch_space_page(client, mid, args.pn + index, args)
+            data = fetch_space_page(client, mid, args.pn + index, args, counter)
         except ApiError as error:
             failure = error
             break
@@ -850,7 +862,8 @@ def cmd_user_videos(client: Client, args) -> int:
             "endpoint": describe(SPACE_ARC_URL),
             "mid": mid,
             "pages_fetched": fetched_pages,
-            "requests_made": client.requests,
+            "requests_to_endpoint": counter["requests"],
+            "requests_this_run": client.requests,
             "reported_total": total,
             "count": len(rows),
             "classification": classification,
@@ -867,14 +880,17 @@ def cmd_user_videos(client: Client, args) -> int:
     if classification == "risk-control":
         print(f"- FAILED: risk control refused this request ({failure}).")
         print(f"- {SPACE_ARC_NOTE}")
-        print(f"- requests made in this run: {client.requests}; the client did not retry automatically.")
+        print(f"- requests to {describe(SPACE_ARC_URL)}: {counter['requests']}; total this run: "
+              f"{client.requests}. The client did not retry automatically: a refusal is a decision "
+              "about this IP, not a transient error.")
         print(f"- cooldown: wait several minutes before re-running, and keep --sleep at "
               f"{DEFAULT_SLEEP}s or above; {COOLDOWN_NOTE}")
         print("- this subcommand is expected to fail from time to time and is not a reliable capability; "
               "report the refusal instead of trying harder.")
     elif classification == "transport":
         print(f"- FAILED: the request never got a usable answer ({failure}).")
-        print(f"- requests made in this run: {client.requests}; use --retries 1 if the network is flaky.")
+        print(f"- requests to {describe(SPACE_ARC_URL)}: {counter['requests']}; use --retries 1 if the "
+              "network itself is flaky (that flag only ever covers transport failures).")
     elif classification == "endpoint-refused":
         print(f"- FAILED: the endpoint answered with an error code ({failure}).")
     elif classification == "bad-parameters":

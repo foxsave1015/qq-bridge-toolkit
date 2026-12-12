@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import io
 import json
 import os
 import re
@@ -53,9 +54,11 @@ SUBTITLE_ROUTE = "aisubtitle.hdslb.com/bfs/ai_subtitle/prod/x"
 def setUpModule():
     """Prove the suite is offline: any accidental real request raises instead of dialling out."""
     bili_fake_net.block_network()
+    bili_fake_net.isolate_environment()
 
 
 def tearDownModule():
+    bili_fake_net.restore_environment()
     bili_fake_net.restore_network()
 
 
@@ -286,11 +289,18 @@ class TestDanmaku(Harness):
         self.assertIn("6 items", res.stdout)
         self.assertIn("unparsable timestamp", res.stdout)
 
-    def test_an_html_page_instead_of_xml_is_a_locatable_error(self):
-        self.route(XML_ROUTE, b"<html><body>blocked</body></html>")
+    def test_an_html_interstitial_instead_of_xml_is_locatable(self):
+        self.route(XML_ROUTE, b"<!DOCTYPE html><html><head><meta charset=utf-8></head>"
+                              b"<body>blocked</body></html>")
         res = self.go(["danmaku", "--bvid", "BV1xx411c7mD"])
         self.assertEqual(res.code, EXIT_API)
         self.assertIn("comment.bilibili.com/67890.xml", res.stderr)
+        self.assertIn("HTML page instead of danmaku XML", res.stderr)
+
+    def test_truncated_xml_is_reported_as_unparseable(self):
+        self.route(XML_ROUTE, b'<?xml version="1.0"?><i><d p="1.0,1,25,16')
+        res = self.go(["danmaku", "--bvid", "BV1xx411c7mD"])
+        self.assertEqual(res.code, EXIT_API)
         self.assertIn("not parseable XML", res.stderr)
 
     def test_an_empty_feed_says_so_instead_of_printing_an_empty_histogram(self):
@@ -395,10 +405,14 @@ class TestCommentPagination(Harness):
 
     def test_a_video_genuinely_having_no_comments_is_not_a_failure(self):
         self.route(WBI_FEED, reply_feed([], is_end=True))
+        self.route(PLAIN_FEED, reply_feed([], is_end=True))
         self.route(FLAT_FEED, flat_feed([]))
         res = self.go(["comments", "--bvid", "BV1xx411c7mD"])
         self.assertEqual(res.code, EXIT_OK)
         self.assertIn("# Comments fetched: 0", res.stdout)
+        # An empty answer from one feed still walks the others: the endpoint that answers moves with the
+        # IP, so "no rows here" is not yet "no comments".
+        self.assertEqual(self.hits(WBI_FEED) + self.hits(PLAIN_FEED) + self.hits(FLAT_FEED), 3)
 
     def test_reply_floors_stop_on_risk_control(self):
         self.walk(1, is_end_at=1, rows_per_page=3, replies=5)
@@ -470,8 +484,19 @@ class TestSleepPlumbing(Harness):
         self.assertIn("cooled down", res.stderr)
 
     def test_a_second_feed_page_waits_before_it_is_requested(self):
-        self.walk(2)
-        self.go(["comments", "--bvid", "BV1xx411c7mD", "--pages", "2", "--threads", "0"])
+        state = {"n": 0}
+
+        def handler(_record):
+            state["n"] += 1
+            page = state["n"]
+            if page > 2:
+                return reply_feed([], is_end=True)
+            return reply_feed([comment_row(page)], is_end=page == 2,
+                              next_offset=f"offset-{page}" if page < 2 else None)
+
+        self.route(WBI_FEED, handler)
+        self.go(["comments", "--bvid", "BV1xx411c7mD", "--pages", "3", "--threads", "0"])
+        self.assertEqual(self.hits(WBI_FEED), 2)
         self.assertEqual(len(self.sleeper.values), len(self.net.calls))
 
 
@@ -497,6 +522,7 @@ class TestUserVideos(Harness):
         document = res.json()
         self.assertEqual(document["classification"], "risk-control")
         self.assertFalse(document["ok"])
+        self.assertEqual(document["requests_to_endpoint"], 1)
         self.assertEqual(self.hits(SPACE_ARC), 1)
 
     def test_retries_default_to_zero_for_a_transport_failure(self):
@@ -511,6 +537,7 @@ class TestUserVideos(Harness):
         res = self.go(["user-videos", "--mid", "42", "--retries", "2"])
         self.assertEqual(res.code, EXIT_TRANSPORT)
         self.assertEqual(self.hits(SPACE_ARC), 3)
+        self.assertIn("requests to x/space/wbi/arc/search: 3", res.stdout)
         self.assertIn("retry 1/2", res.stderr)
 
     def test_a_risk_code_is_never_retried_even_when_retries_is_set(self):
@@ -833,7 +860,8 @@ class TestCookieSafety(Harness):
         self.assertNotIn(self.secret_sessdata, res.stderr)
 
     def test_a_bom_before_the_first_cookie_name_is_tolerated(self):
-        loaded = bili.load_cookie(self.cookie_file("\ufeffSESSDATA=" + self.secret_sessdata))
+        with contextlib.redirect_stderr(io.StringIO()):
+            loaded = bili.load_cookie(self.cookie_file("\ufeffSESSDATA=" + self.secret_sessdata))
         self.assertEqual(list(loaded), ["SESSDATA"])
 
     def test_a_missing_cookie_file_is_a_config_error_exit_2(self):
@@ -900,6 +928,57 @@ class TestCliContract(Harness):
                 self.assertIn("--cookie-file", line, f"a documented send must name its cookie file: {line}")
 
 
+    def test_existing_subcommands_and_flags_are_unchanged(self):
+        parser = bili.build_parser()
+        cases = (["view", "--bvid", "BV1", "--description"],
+                 ["view", "--aid", "1"],
+                 ["danmaku", "--bvid", "BV1", "--cid", "12"],
+                 ["comments", "--bvid", "BV1", "--pages", "2", "--size", "5", "--new", "--threads", "0"],
+                 ["subtitles", "--bvid", "BV1", "--cid", "12", "--lang", "en", "--max-lines", "5"],
+                 ["search", "--keyword", "k", "--page", "2"],
+                 ["user-videos", "--mid", "7", "--pn", "2", "--pages", "2", "--ps", "30",
+                  "--order", "click", "--retries", "1"])
+        for argv in cases:
+            self.assertEqual(parser.parse_args(argv).command, argv[0])
+        # The shared options keep working on either side of the subcommand.
+        for argv in (["--top", "5", "view", "--bvid", "BV1"],
+                     ["view", "--bvid", "BV1", "--top", "5"],
+                     ["--format", "json", "search", "--keyword", "k"],
+                     ["search", "--keyword", "k", "--max-chars", "40"],
+                     ["--sleep", "2", "view", "--bvid", "BV1"],
+                     ["view", "--bvid", "BV1", "--cookie-file", "x.txt"]):
+            parsed = parser.parse_args(argv)
+            self.assertEqual(parsed.command, "view" if "view" in argv else "search")
+
+    def test_no_exit_constant_is_dead_code(self):
+        """A declared status nobody returns is documentation that lies about the CLI."""
+        text = (bili_fake_net.READ_SCRIPT).read_text(encoding="utf-8")
+        for name in [entry for entry in dir(bili) if entry.startswith("EXIT_") and entry != "EXIT_OK"]:
+            self.assertGreater(len(re.findall(rf"\b{name}\b", text)), 1,
+                               f"{name} is declared in bili.py but never used")
+
+    def test_usage_and_configuration_errors_exit_2_without_any_request(self):
+        for argv in (["view"], ["danmaku"], ["subtitles"], ["search"], ["user-videos"],
+                     ["view", "--definitely-not-a-flag"], ["nonsense"]):
+            res = run(bili, argv)
+            self.assertEqual(res.code, EXIT_CONFIG, f"{argv} should be a usage error, got {res.code}")
+
+    def test_exit_code_constants_match_the_documented_table(self):
+        """The module docstring, the SKILL.md table, and the returned codes must not drift apart."""
+        self.assertEqual((bili.EXIT_CONFIG, bili.EXIT_API, bili.EXIT_UNAVAILABLE),
+                         (EXIT_CONFIG, EXIT_API, EXIT_UNAVAILABLE))
+        self.assertEqual((bili.EXIT_RISK, bili.EXIT_TRANSPORT, bili.EXIT_UNEXPECTED),
+                         (EXIT_RISK, EXIT_TRANSPORT, EXIT_UNEXPECTED))
+        docstring = bili.__doc__ or ""
+        table = (bili_fake_net.REPO_ROOT / "dsh-bilibili-toolkit" / "assets" / "bili-read" / "SKILL.md")
+        table = table.read_text(encoding="utf-8")
+        for code in (0, EXIT_CONFIG, EXIT_API, EXIT_UNAVAILABLE, EXIT_RISK, EXIT_TRANSPORT,
+                     EXIT_UNEXPECTED, 130):
+            self.assertRegex(docstring, rf"(?m)^\s*{code}\s", f"exit {code} is missing from the docstring")
+            self.assertRegex(table, rf"(?m)^\|\s*{code}\s*\|", f"exit {code} is missing from SKILL.md")
+        self.assertNotIn("| 1 |", table, "this script never returns 1: argparse uses 2")
+
+
 class TestShippedFilesArePortable(unittest.TestCase):
     """This repository is published: no machine paths, no account names, no leftover placeholders."""
 
@@ -932,6 +1011,12 @@ class TestShippedFilesArePortable(unittest.TestCase):
             match = re.search(r"^name:\s*(\S+)\s*$", path.read_text(encoding="utf-8"), flags=re.M)
             self.assertIsNotNone(match, f"{skill}/SKILL.md has no name field")
             self.assertEqual(match.group(1), skill)
+
+    def test_running_the_suite_leaves_no_bytecode_in_the_bundle(self):
+        """The scripts are imported from inside the package directory: nothing may be written there."""
+        stray = sorted(entry.name for entry in
+                       (bili_fake_net.REPO_ROOT / "dsh-bilibili-toolkit").rglob("__pycache__"))
+        self.assertEqual(stray, [])
 
 
 if __name__ == "__main__":

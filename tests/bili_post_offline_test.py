@@ -10,7 +10,10 @@ Run through the combined suite (`python tests/bili_offline_test.py`) or on its o
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -37,9 +40,11 @@ SECRET_JCT = "SECRETJCTvalue0987654321"
 def setUpModule():
     """Nothing here may send a comment or fetch a page: the transport is always replaced."""
     bili_fake_net.block_network()
+    bili_fake_net.isolate_environment()
 
 
 def tearDownModule():
+    bili_fake_net.restore_environment()
     bili_fake_net.restore_network()
 
 
@@ -162,7 +167,8 @@ class TestLocalRefusals(PosterCase):
         self.assertIn("holds no `name=value` pairs", res.stderr)
 
     def test_a_bom_in_the_cookie_file_does_not_hide_the_first_cookie_name(self):
-        loaded = bili_post.load_cookie(self.cookie_file("\ufeffSESSDATA=" + SECRET_SESSDATA))
+        with contextlib.redirect_stderr(io.StringIO()):
+            loaded = bili_post.load_cookie(self.cookie_file("\ufeffSESSDATA=" + SECRET_SESSDATA))
         self.assertEqual(list(loaded), ["SESSDATA"])
 
 
@@ -313,6 +319,12 @@ class TestHttpGuards(PosterCase):
         with self.assertRaises(bili_post.SendError) as caught:
             bili_post.Http._json(b"[1,2]", ADD_PATH)
         self.assertIn("not a JSON object", str(caught.exception))
+
+    def test_no_exit_constant_is_dead_code(self):
+        text = bili_fake_net.POST_SCRIPT.read_text(encoding="utf-8")
+        for name in [entry for entry in dir(bili_post) if entry.startswith("EXIT_") and entry != "EXIT_OK"]:
+            self.assertGreater(len(re.findall(rf"\b{name}\b", text)), 1,
+                               f"{name} is declared in bili_post.py but never used")
 
     def test_descriptions_of_exit_codes_stay_documented(self):
         """The SKILL.md table and the module docstring must not drift apart silently."""
