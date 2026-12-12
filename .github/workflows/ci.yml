@@ -121,10 +121,6 @@ jobs:
           # Both adapters run against injected transports. Neither has round-tripped to a real Bot API or
           # a real Satori server from this repository: treat the assertions as contract evidence only.
 
-      - name: Check that documented totals match measured totals
-        shell: bash
-        run: node scripts/count-checks.mjs
-        # A green badge plus a wrong number is worse than no badge: this step re-runs every suite and fails if any document overstates coverage.
       - name: Encoding contract (no stray BOMs)
         shell: bash
         run: python scripts/check-encoding.py .
@@ -137,6 +133,14 @@ jobs:
         run: node tests/relay_test.mjs
         # No --real here: CI has nothing on 127.0.0.1:8080. Add it in a self-hosted runner job if you have
         # a model endpoint there, and expect the latency line in the output.
+
+      - name: Check that documented totals match measured totals
+        shell: bash
+        run: node scripts/count-checks.mjs
+        # A green badge plus a wrong number is worse than no badge: this step re-runs every suite and fails if any
+        # document overstates coverage. It runs last on purpose - when a suite is broken, the suite step should be
+        # the one that says so, not a mismatched total three steps later. That ordering is what turned a Node 20
+        # crash into a confusing "1019 != 1034" report.
 
       - name: Parse-check the Python helpers (writes no bytecode)
         shell: bash

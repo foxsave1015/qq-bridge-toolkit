@@ -12,6 +12,14 @@ alongside it because the two share one test suite.
   35 mutants locally and 37 on CI, and the documented-totals step failed on CI while passing here. Matching is
   now EOL-agnostic and the file's original ending is preserved on write; the counts were confirmed identical
   from an independent LF clone.
+- **One relay assertion depended on the Node version.** It called `startStream()` on a Satori adapter that
+  took `globalThis.WebSocket`, which Node 20 does not provide. The throw cancelled the 15 assertions that
+  followed it, so Node 20 measured 1019 checks for this commit while 22/24 measured 1034. The WebSocket is now
+  injected as a fake, which also lets the test prove something it previously did not: a frame pushed over the
+  socket reaches the model pipeline. Counts are identical with and without a global `WebSocket`.
+- **CI step order.** The documented-totals step ran before the relay suite, so a broken suite surfaced as a
+  mismatched number three steps later instead of as the suite failing. It now runs last.
+
 
 
 ### Added

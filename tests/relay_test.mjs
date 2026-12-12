@@ -672,16 +672,80 @@ console.log('\n24) platform selects the adapter, and a pushing transport feeds t
 
   check('startStream returns null for a webhook-only platform', relayModule.createRelay({ config: { ...config, personaDir: path.join(tmp, 'p-webhook') }, token: TOKEN, log: quiet }).startStream() === null)
   {
-    // a pushing transport gets a controller with stop(); Node 22 provides a global WebSocket, so the fake
-    // endpoint just needs to be a port nothing is listening on
+    // The WebSocket is injected rather than taken from the runtime. Two reasons: the previous version of this
+    // test called startStream() on a config-built Satori relay, which needs global WebSocket (Node 21+) and
+    // threw on Node 20 - silently cancelling every assertion after it, so the same commit measured 1019
+    // checks on one runner and 1034 on another. And the old version never proved that a frame arriving over
+    // the socket actually reached the pipeline.
+    const sockets = []
+    class FakeSocket {
+      constructor (url) {
+        this.url = url
+        this.listeners = {}
+        this.sent = []
+        this.readyState = 1
+        sockets.push(this)
+        setTimeout(() => this.emit('open'), 0)
+      }
+
+      addEventListener (name, handler) { (this.listeners[name] ??= []).push(handler) }
+      emit (name, payload) { for (const handler of this.listeners[name] ?? []) handler(payload) }
+      send (text) { this.sent.push(text) }
+      close () { this.readyState = 3; this.emit('close') }
+    }
+
+    const satoriModule = await import(pathToFileURL(path.join(HERE, '..', 'qq-bot', 'adapters', 'satori.mjs')).href)
+    const pushAdapter = satoriModule.createSatoriAdapter({
+      baseUrl: 'http://127.0.0.1:9',
+      token: TOKEN,
+      tokenEnv: '',
+      selfId: '9001',
+      platform: 'qq',
+      log: quiet,
+      webSocketFactory: FakeSocket,
+    })
     const pushRelay = relayModule.createRelay({
-      config: { ...config, platform: 'satori', personaDir: path.join(tmp, 'p-push'), satori: { baseUrl: 'http://127.0.0.1:9', token: TOKEN, selfId: '9001' } },
-      token: TOKEN, log: quiet,
+      config: {
+        ...config,
+        allowFrom: ['satori:private:710'],
+        personaDir: path.join(tmp, 'p-push'),
+        llm: { ...config.llm, baseURL: `http://127.0.0.1:${llm.address().port}/v1`, model: 'test-model', apiKey: '', apiKeyEnv: '', retries: 0, timeoutMs: 8000 },
+      },
+      token: TOKEN,
+      log: quiet,
+      adapter: pushAdapter,
     })
     const controller = pushRelay.startStream({ pingEveryMs: 60_000 })
     check('a subscribing adapter gets a stoppable controller', controller && typeof controller.stop === 'function', JSON.stringify(typeof controller))
+    for (let i = 0; i < 40 && sockets.length === 0; i += 1) await wait(25)
+    check('startStream actually opened the event socket', sockets.length === 1, `sockets=${sockets.length}`)
+    check('the socket address is a ws:// URL derived from the base url', String(sockets[0]?.url ?? '').startsWith('ws://'), sockets[0]?.url)
+    // the fake fires 'open' on a macrotask, so wait for the identify frame instead of assuming it landed
+    for (let i = 0; i < 40 && (sockets[0]?.sent?.length ?? 0) === 0; i += 1) await wait(25)
+    check('the identify frame was sent on open', sockets[0]?.sent?.length >= 1, JSON.stringify(sockets[0]?.sent ?? []).slice(0, 120))
+
+    const beforeFrame = llmCalls.length
+    sockets[0].emit('message', { data: JSON.stringify({ op: 0, type: 'message', detail: { message_id: 'm9', channel_id: '710', user: { id: '710', name: 'push' }, content: [{ type: 'text', data: { text: '推过来的消息' } }], platform: 'qq' } }) })
+    for (let i = 0; i < 60 && llmCalls.length === beforeFrame; i += 1) await wait(50)
+    check('a frame over the socket reaches the model through the shared pipeline', llmCalls.length > beforeFrame, `calls ${beforeFrame} -> ${llmCalls.length}`)
+    check('and it is allowlisted under the platform-namespaced key', llmCalls.at(-1)?.messages?.some(m => /推过来的消息/.test(String(m.content ?? ''))) === true, JSON.stringify(llmCalls.at(-1)?.messages?.at(-1)))
+
     controller.stop()
-    check('stopping the stream does not throw', true)
+    const socketsAfterStop = sockets.length
+    await wait(400)
+    check('stop() ends the stream without a reconnect', sockets.length === socketsAfterStop, `${socketsAfterStop} -> ${sockets.length}`)
+
+    // and the failure the Node-20 suite used to hit is itself behaviour worth pinning
+    const noFactory = satoriModule.createSatoriAdapter({ baseUrl: 'http://127.0.0.1:9', token: TOKEN, tokenEnv: '', log: quiet })
+    let factoryMessage = ''
+    try {
+      const previous = globalThis.WebSocket
+      delete globalThis.WebSocket
+      try { noFactory.subscribe(() => {}) } finally { if (previous) globalThis.WebSocket = previous }
+    } catch (error) {
+      factoryMessage = error.message
+    }
+    check('with no WebSocket available the adapter says what to pass, not just that it failed', /webSocketFactory/.test(factoryMessage), factoryMessage)
   }
 }
 
