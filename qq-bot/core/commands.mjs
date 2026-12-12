@@ -223,6 +223,39 @@ export function registerBuiltins (registry, state, api) {
     },
   })
 
+  registry.register({
+    name: 'persona',
+    help: 'list | <name> | off — per-chat system prompt',
+    handler: ({ args, chatKey }) => {
+      if (!api.personas) return { reply: 'personas are not configured on this relay' }
+      const arg = (args[0] ?? '').toLowerCase()
+      if (!arg || arg === 'list') {
+        const names = api.personas.list?.() ?? []
+        const current = api.personas.personaFor?.(chatKey)?.name ?? '(default)'
+        return { reply: `current: ${current}\navailable: ${names.join(', ') || '(none — drop <name>.md into the persona directory)'}` }
+      }
+      if (arg === 'off') { api.personas.clearForChat(chatKey); return { reply: 'this chat is back on the default prompt' } }
+      const name = arg.replace(/\.md$/, '')
+      try { api.personas.resolve(name) } catch (error) { return { reply: error.message } }
+      api.personas.setForChat(chatKey, name)
+      return { reply: `this chat now uses persona "${name}"` }
+    },
+  })
+
+  registry.register({
+    name: 'model',
+    permission: 'owner',
+    help: 'list the configured model profiles (never the keys)',
+    handler: () => {
+      const profiles = api.router?.profiles?.() ?? []
+      const lines = profiles.map(entry => {
+        if (typeof entry === 'string') return entry
+        return `${entry.name ?? '?'}  ${entry.llm?.baseURL ?? ''} ${entry.llm?.model ?? ''}`.trim()
+      })
+      return { reply: lines.length ? lines.join('\n') : 'single endpoint from llm config' }
+    },
+  })
+
   return registry
 }
 

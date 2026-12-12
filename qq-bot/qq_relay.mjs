@@ -22,6 +22,8 @@ import { createCommandRegistry, registerBuiltins } from './core/commands.mjs'
 import { createLogger, attempt } from './core/log.mjs'
 import { assertAdapter, fitToCapabilities } from './core/bus.mjs'
 import { createOneBotAdapter } from './adapters/onebot11.mjs'
+import { compose, loadPersonas } from './core/personas.mjs'
+import { createRouter } from './core/routes.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const DSH_HOME = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
@@ -61,6 +63,10 @@ const DEFAULTS = {
   atOnlyInGroup: false,
   wakeProbability: 0,
   listenDefaultMinutes: 5,
+  // Persona files live here when the operator wants per-chat prompts instead of one global systemPrompt.
+  personaDir: path.join(HERE, 'personas'),
+  // Multi-model routing: null keeps today's single-endpoint behaviour, which must stay the zero-config path.
+  routes: null,
   llm: {
     baseURL: 'http://127.0.0.1:8080/v1',
     model: '',
@@ -160,6 +166,18 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
   const busy = new Set()
   let queue = Promise.resolve()
 
+  // Personas are optional capability, never a start-up precondition: a missing, unreadable or misnamed
+  // persona directory has to degrade to the global systemPrompt and say so once.
+  let personas
+  try {
+    personas = loadPersonas(config.personaDir || path.join(HERE, 'personas'), { log: logger })
+  } catch (error) {
+    logger.warn(`relay: personas disabled (${error.message})`)
+    personas = { personaFor: () => null, list: () => [], resolve: () => { throw new Error('personas are disabled') }, setForChat () {}, clearForChat () {}, stats: () => ({ disabled: true }) }
+  }
+  const router = createRouter(config.routes, { defaultLlm: config.llm, log: logger })
+  for (const problem of router.validate()) logger.warn(`relay: route config: ${problem}`)
+
   const wakeGate = createWakeGate(
     { selfUin: config.selfUin, nicknames: config.nicknames, requireMention: config.requireMention, atOnlyInGroup: config.atOnlyInGroup, wakeProbability: config.wakeProbability, listenDefaultMinutes: config.listenDefaultMinutes },
     { log: logger },
@@ -181,6 +199,8 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
     usage: state.usage,
     capabilities: activeAdapter.capabilities,
     debounceMs,
+    personas: personas.stats?.() ?? { loaded: 0 },
+    routes: router.stats?.() ?? { profiles: 0 },
   })
 
   const registry = createCommandRegistry({ log: logger })
@@ -215,9 +235,9 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
     }
   } catch { /* loadConfig already reports a malformed endpoint */ }
 
-  const prompt = config.capabilityNote && (library.size || config.mediaRoots.length || config.allowImageUrls)
-    ? `${config.systemPrompt}\n\n${formatCapabilityNote({ library, allowUrls: config.allowImageUrls, mediaRoots: config.mediaRoots })}`
-    : config.systemPrompt
+  const capabilityNote = config.capabilityNote && (library.size || config.mediaRoots.length || config.allowImageUrls)
+    ? formatCapabilityNote({ library, allowUrls: config.allowImageUrls, mediaRoots: config.mediaRoots })
+    : ''
 
   async function outbound (inbound, segments) {
     const parts = fitToCapabilities(activeAdapter, segmentsToParts(segments), { onRefused: error => logger.warn(`relay: ${error.message}`) })
@@ -235,22 +255,44 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
   async function answer (inbound, batch, context = []) {
     const texts = (batch ?? [inbound]).map(item => item.text)
     const history = loadHistory(config, inbound.chatKey)
-    const messages = [{ role: 'system', content: prompt }]
+    // Per-chat persona when the operator configured one, otherwise the global systemPrompt. compose()
+    // returns the fallback on a missing persona so a bad file never takes the bot down.
+    const persona = personas.personaFor?.(inbound.chatKey) ?? null
+    const systemContent = compose(persona, { capabilityNote, fallback: config.systemPrompt }) || config.systemPrompt
+    const messages = [{ role: 'system', content: systemContent }]
     if (context.length) {
       messages.push({ role: 'system', content: 'Recent messages in this chat you did not answer, oldest first:\n' + context.slice(-40).map(item => `${item.from}: ${item.text}`).join('\n') })
     }
     messages.push(...history, { role: 'user', content: texts.length > 1 ? texts.join('\n') : texts[0] })
 
+    // Persona fields layer on top of the routed profile: routing decides the endpoint and key, the
+    // persona decides voice and generation shape.
+    const shape = base => {
+      const merged = { ...base }
+      if (persona?.model) merged.model = persona.model
+      if (persona?.reasoningEffort != null) merged.reasoningEffort = persona.reasoningEffort
+      if (persona?.temperature != null) merged.temperature = persona.temperature
+      return merged
+    }
+    const needs = (inbound.segments ?? []).some(part => part?.type === 'image') ? ['vision'] : []
+    const routed = (router.candidates?.(inbound, needs) ?? []).map(shape)
+    // Without a routes block this is exactly one attempt on config.llm: the zero-config path is unchanged.
+    const attempts = routed.length ? routed : [shape(config.llm)]
+
     const started = Date.now()
-    const result = await attempt(`model ${config.llm.model}`, logger, () => chatCompletion(config.llm, messages, { log: logger }), { refSeed: inbound.chatKey })
-    if (!result.ok) {
+    let completion = null
+    for (const [index, llm] of attempts.entries()) {
+      const result = await attempt(`model ${llm.model}`, logger, () => chatCompletion(llm, messages, { log: logger }), { refSeed: `${inbound.chatKey}|${index}` })
+      if (result.ok) { completion = result.value; break }
+      if (index + 1 < attempts.length) logger.warn(`relay: ${describeEndpoint(llm)} failed, falling through to the next profile`)
+    }
+    if (!completion) {
       const backoff = limiter.noteFailure(inbound.chatKey)
       state.usage.errors += 1
       logger.error(`relay: cooldown ${backoff} ms after failure for ${inbound.chatKey}`)
       if (config.replyOnError) await outbound(inbound, [{ type: 'text', data: { text: 'Could not answer that one.' } }]).catch(() => {})
       return
     }
-    const completion = result.value
     const latency = Date.now() - started
     limiter.noteSuccess(inbound.chatKey)
     state.usage.calls += 1

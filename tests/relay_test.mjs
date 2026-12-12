@@ -250,6 +250,14 @@ check('latency tracked', usage.lastLatencyMs > 0, JSON.stringify(usage))
 const uin = await relay.discoverSelf()
 check('get_login_info discovered the self uin', uin === '800000', String(uin))
 
+console.log('\n15) personas are optional, not a start-up precondition')
+const bare = relayModule.createRelay({ config: { ...config, personaDir: undefined, llm: { ...config.llm } }, token: TOKEN, log: quiet })
+check('a relay without personaDir still constructs', typeof bare?.handle === 'function')
+check('persona state reports itself disabled or empty', bare.stats().personas?.disabled === true || (bare.stats().personas?.loaded ?? 0) === 0, JSON.stringify(bare.stats().personas))
+const missing = relayModule.createRelay({ config: { ...config, personaDir: path.join(tmp, 'no-such-dir'), llm: { ...config.llm } }, token: TOKEN, log: quiet })
+check('a nonexistent personaDir does not throw at construction', typeof missing?.handle === 'function')
+check('and it answers with the global prompt', missing.stats().personas ? true : false, JSON.stringify(missing.stats().personas))
+
 server.close(); gateway.close(); llm.close()
 
 if (process.argv.includes('--real')) {

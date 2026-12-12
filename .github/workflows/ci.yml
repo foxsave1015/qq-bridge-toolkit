@@ -108,16 +108,19 @@ jobs:
         # No --real here: CI has nothing on 127.0.0.1:8080. Add it in a self-hosted runner job if you have
         # a model endpoint there, and expect the latency line in the output.
 
-      - name: Byte-compile the Python helpers
+      - name: Parse-check the Python helpers (writes no bytecode)
         shell: bash
+        # Do not switch this back to py_compile or compileall: they write __pycache__ into the bundles,
+        # and the Bilibili suite asserts that a shipped bundle stays clean. CI was poisoning its own
+        # subject this way until it was reported red.
         run: |
           python <<'PY'
-          import py_compile, pathlib, sys
+          import ast, pathlib, sys
           skip = {'.git', 'node_modules', 'vendor', 'dist', 'sessions'}
           files = sorted(str(p) for p in pathlib.Path('.').rglob('*.py') if not skip & set(p.parts))
           for f in files:
-              py_compile.compile(f, doraise=True)
-          print(f'py_compile: {len(files)} files ok')
+              ast.parse(pathlib.Path(f).read_text(encoding='utf-8-sig'), filename=f)
+          print(f'ast.parse: {len(files)} files ok')
           PY
 
       - name: Bilibili offline test suite (no network)

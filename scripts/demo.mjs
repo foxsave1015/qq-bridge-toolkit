@@ -13,7 +13,7 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createRelay } from '../qq-bot/qq_relay.mjs'
+import { createRelay, loadConfig } from '../qq-bot/qq_relay.mjs'
 import { createOneBotAdapter } from '../qq-bot/adapters/onebot11.mjs'
 
 function arg (name, fallback) {
@@ -70,16 +70,21 @@ const adapter = {
 }
 
 const quietLog = {
-  log: () => {}, info: () => {}, debug: () => {},
+  log: () => {}, debug: () => {},
+  info: m => { notes.push(String(m)) },
   warn: m => console.log('  [warn]', String(m)),
   error: m => console.log('  [error]', String(m)),
-  level: () => 'info', levels: [], tail: () => [], setLevel () {},
+  level: () => 'info', levels: [], tail: () => notes, setLevel () {},
 }
+const notes = []
 
 const relay = createRelay({
   config: {
+    ...loadConfig(),
     onebotUrl: 'http://127.0.0.1:1',
-    allowFrom: ['private:10001'],
+    // The group has to be allowlisted, otherwise this step would demonstrate the allowlist gate instead of
+    // the wake policy, and the skipped counter would stay at zero for the wrong reason.
+    allowFrom: ['private:10001', 'group:5001'],
     ownerIds: ['private:10001'],
     historyDir: path.join(tmp, 'sessions'),
     stickerDirs: [stickers],
@@ -151,7 +156,10 @@ await post({ time: Math.floor(Date.now() / 1000), self_id: 900001, post_type: 'm
 await new Promise(resolve => setTimeout(resolve, 800))
 checkQuiet(callsBefore)
 function checkQuiet (before2) {
-  console.log(`   model calls before/after: ${before2} / ${relay.state.usage.calls} (skipped counter: ${relay.state.usage.skipped})`)
+  console.log(`   model calls before/after: ${before2} / ${relay.state.usage.calls}`)
+  console.log(`   skipped by wake policy: ${relay.state.usage.skipped}, recorded in buffer: ${relay.wakeGate.buffered('group:5001').length}`)
+  const gateNote = notes.find(line => line.includes('not woken'))
+  if (gateNote) console.log(`   relay said: ${gateNote.replace(/^.*relay: /, '')}`)
 }
 
 mockServer?.close()
