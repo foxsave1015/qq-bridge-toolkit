@@ -1,7 +1,9 @@
 # QQ Toolkit
 
+[![CI](https://github.com/foxsave1015/qq-bridge-toolkit/actions/workflows/ci.yml/badge.svg)](https://github.com/foxsave1015/qq-bridge-toolkit/actions/workflows/ci.yml)
+
 Connect a QQ account to a self-hosted chat model: an inbound OneBot 11 webhook, one conversation per QQ
-chat, and the reply sent back. Ships two independent ways to run the model side — a standalone relay that
+chat, and the answer sent back. Ships two independent ways to run the model side — a standalone relay that
 touches nothing else, and a plugin that drives a DeepSeek Harness session.
 
 Everything here is local-first: the model endpoint, the transcripts, and the tokens stay on your machine.
