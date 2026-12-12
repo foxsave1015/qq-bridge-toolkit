@@ -1,8 +1,11 @@
 ---
 name: Bug report
-about: Something in the relay, the scripts or the bridge did not do what the docs say
+about: Something in the relay, the scripts or the bridge did not do what the docs
+  say
 title: 'relay: '
 labels: bug
+assignees: foxsave1015
+
 ---
 
 <!--
