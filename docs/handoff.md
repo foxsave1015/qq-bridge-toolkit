@@ -30,6 +30,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/qq-stack.ps1 start|s
 # (this box has no `pwsh` on PATH, only Windows PowerShell 5.1; on PowerShell 7 `pwsh -File` works too)
 ```
 
+⚠ 本轮踩到两个 Windows 坑（已写进脚本注释，别再踩）：
+1. `scripts/local.ps1` 必须存成 **UTF-8 with BOM**。里面是中文路径 `E:\MC\环境\node\...`，PowerShell 5.1 对无 BOM 的 UTF-8 按 ANSI 解码，`NODE_BIN` 直接变乱码 → `Test-Path` 失败 → 报 `node not found`。所以仓库里三个 bundle 的 JS 与脚本注释全用 ASCII，就是为这个。
+2. `qq-stack.ps1 start` **不能接管道**（`| Out-String`、`| Select-Object`）。`Start-Process -RedirectStandardOutput` 会让子进程继承 stdout 句柄，外层管道会一直等到进程退出——我这边表现为"卡了 10 分钟"，其实三个进程全都起好了（用文件重定向复测：14 秒正常返回）。
+
 ---
 
 ## 1. 这台机器上现在有什么

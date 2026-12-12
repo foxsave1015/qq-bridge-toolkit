@@ -8,6 +8,10 @@
 #
 # Safety: processes are matched by command line, never by image name. On a box that also runs a large
 # local model in a process called something else, killing by name would take the model down.
+#
+# Calling 'start' pipes nothing: the launched processes inherit the redirected stdout handle, so piping
+# this script's output (| Out-String, | Select-Object) blocks until they exit. Run it in a terminal, or
+# redirect to a file: powershell -File scripts/qq-stack.ps1 start > stack.log 2>&1
 param([Parameter(Position = 0)][ValidateSet('start', 'stop', 'status', 'logs')][string]$Action = 'status')
 
 # Machine-specific overrides (NODE_BIN, non-default ports) go in scripts/local.ps1, which is gitignored.
@@ -20,7 +24,11 @@ $llbot = Join-Path $root 'vendor\llbot'
 $relay = Join-Path $root 'qq-bot'
 
 function Resolve-Node {
-  if ($env:NODE_BIN -and (Test-Path $env:NODE_BIN)) { return (Resolve-Path $env:NODE_BIN).Path }
+  if ($env:NODE_BIN) {
+    if (Test-Path $env:NODE_BIN) { return (Resolve-Path $env:NODE_BIN).Path }
+    throw ("NODE_BIN points nowhere: '$($env:NODE_BIN)'. If the path contains non-ASCII characters, " +
+      'scripts/local.ps1 must be saved as UTF-8 with BOM — Windows PowerShell 5.1 otherwise reads it as ANSI and mangles it.')
+  }
   $cmd = Get-Command node -ErrorAction SilentlyContinue
   if ($cmd) { return $cmd.Source }
   throw 'node not found. Put node on PATH or set NODE_BIN (needs Node >= 22.13).'
