@@ -44,3 +44,6 @@ Thumbs.db
 
 dist/
 *.pyc
+
+# Runtime data the gateway downloads (official QQ client for native mode).
+QQNT/
