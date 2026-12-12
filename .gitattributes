@@ -1,0 +1,25 @@
+# Normalize line endings so diffs do not churn between Windows and Linux contributors.
+* text=auto eol=lf
+
+*.ps1    text eol=crlf
+*.cmd    text eol=crlf
+*.bat    text eol=crlf
+
+*.png    binary
+*.jpg    binary
+*.gif    binary
+*.webp   binary
+*.ico    binary
+*.zip    binary
+*.gz     binary
+*.node   binary
+*.exe    binary
+
+*.svg    text
+*.json   text
+*.yml    text
+*.yaml   text
+*.md     text
+*.py     text
+*.mjs    text
+*.js     text
