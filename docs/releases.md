@@ -20,6 +20,7 @@ required files are missing, so a half-renamed tree fails loudly.
 | Audience | someone who just wants QQ <-> their model endpoint running | someone reading or changing the source |
 | `qq-bot/` relay (`qq_relay.mjs`, `llm.mjs`, `outbound.mjs`, `relay.config.example.json`) | yes | yes |
 | `scripts/` gateway install, stack control, token wiring, gateway probe | yes | yes |
+| `scripts/build-release.mjs`, `scripts/push-github.ps1` (maintainer-only) | no | yes |
 | `docs/qq-setup.md`, `docs/findings.md`, `docs/releases.md` | yes | yes |
 | `README.md`, `README.zh-CN.md`, `LICENSE`, `CHANGELOG.md` | yes | yes |
 | `SETUP.md`, `setup.ps1`, `setup.sh`, `scripts/setup-config.mjs`, `.env.example` | yes (generated) | no |
@@ -29,7 +30,11 @@ required files are missing, so a half-renamed tree fails loudly.
 | `qq-bot/qq_simulator.mjs` | no - it belongs to the Harness bridge route | yes |
 
 The generated files exist only inside the lite archive; they are not committed, so they cannot drift from
-this script. `setup.ps1` (Windows) and `setup.sh` (Linux/macOS) check Node >= 22.13, create
+this script. If the repository itself already carries one of those names (`.env.example` today), that copy
+wins and the generated text is skipped - the build prints which. `setup.ps1` is written with CRLF to match
+`.gitattributes`.
+
+`setup.ps1` (Windows) and `setup.sh` (Linux/macOS) check Node >= 22.13, create
 `qq-bot/relay.config.json` from the example through `scripts/setup-config.mjs`, install the gateway on
 Windows, and start the relay in the foreground. Both run interactively with no arguments - Enter accepts the
 default shown in brackets - and both accept `--yes` plus `--model`, `--base-url`, `--port`, `--onebot-url`
@@ -61,8 +66,18 @@ forbidden name removes the archive and exits non-zero.
 
 ## Verifying a download
 
-`dist/SHA256SUMS.txt` holds one `<sha256>  <filename>` line per archive. GitHub release pages also carry a
-SHA-256 for uploaded assets; compare all three.
+`dist/SHA256SUMS.txt` holds one `<sha256>  <filename>` line per archive. GitHub's API also reports a SHA-256
+`digest` for every release asset - the same field `scripts/install-llbot.ps1` checks - so you can compare all
+three.
+
+ZIP entries carry a timestamp, so two builds of one tree hash differently unless the stamp is pinned. For a
+release, build with `SOURCE_DATE_EPOCH` (or `--stamp <ISO date>`) so anyone can rebuild the archive and get
+the published digest byte for byte:
+
+```sh
+SOURCE_DATE_EPOCH=$(date -u -d 2026-12-12T00:00:00Z +%s) node scripts/build-release.mjs   # Linux
+node scripts/build-release.mjs --stamp 2026-12-12T00:00:00Z                              # any shell
+```
 
 ```sh
 # Linux

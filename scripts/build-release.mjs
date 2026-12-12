@@ -29,7 +29,7 @@ const PREFIX = 'qq-bridge-toolkit'
 const VERSION = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version
 
 // Directories that never belong in any package, at any depth.
-const SKIP_DIRS = new Set(['.git', 'node_modules', 'vendor', 'dist', 'sessions'])
+const SKIP_DIRS = new Set(['.git', 'node_modules', 'vendor', 'dist', 'sessions', '__pycache__', '.pytest_cache'])
 
 // Names that must not appear in an archive, each with the reason a reviewer would care.
 const FORBIDDEN = [
@@ -44,6 +44,7 @@ const FORBIDDEN = [
   [/(^|\/)local\.ps1$/, 'machine-specific NODE_BIN'],
   [/(^|\/)(run|relay)\.(out|err)$/, 'captured process output'],
   [/\.(log|bak)$/, 'logs and backups'],
+  [/\.(pyc|pyo)$/, 'compiled Python bytecode (it embeds local paths)'],
   [/\.(tmp|swp)$/, 'editor scratch'],
   [/(^|\/)(\.DS_Store|Thumbs\.db)$/, 'OS noise'],
   [/^qq-bot-workspace\/(?!\.gitkeep$)/, 'agent scratch contents'],
@@ -93,12 +94,17 @@ function walk (dir = ROOT, out = []) {
  * out on purpose — it belongs to the Harness bridge route, not to this process.
  */
 function liteFiles (files) {
+  // Two maintainer-only scripts stay out of the lite package: build-release.mjs asserts against the full
+  // tree and would fail confusingly for a lite user, and push-github.ps1 is the publishing step.
+  const maintainerOnly = ['scripts/build-release.mjs', 'scripts/push-github.ps1']
   return files.filter(rel =>
     ((under(rel, 'qq-bot') && !under(rel, 'qq-bot/media') && !under(rel, 'qq-bot/stickers')) ||
       under(rel, 'scripts') ||
       under(rel, 'docs') ||
-      ['README.md', 'README.zh-CN.md', 'LICENSE', 'CHANGELOG.md'].includes(rel)) &&
-    rel !== 'qq-bot/qq_simulator.mjs',
+      ['README.md', 'README.zh-CN.md', 'LICENSE', 'CHANGELOG.md'].includes(rel) ||
+      GENERATED_NAMES.includes(rel)) &&
+    rel !== 'qq-bot/qq_simulator.mjs' &&
+    !maintainerOnly.includes(rel),
   )
 }
 
@@ -409,7 +415,9 @@ const SETUP_MD = [
   '',
 ].join('\n')
 
-/** Entries the lite package adds on top of the copied files. */
+/** Entries the lite package adds on top of the copied files. If the repository already carries one of these
+ *  names, its copy wins and the generated text is skipped - two sources of truth for .env.example is how
+ *  documentation drifts. */
 const GENERATED_LITE = [
   ['.env.example', ENV_EXAMPLE, 0o644],
   ['SETUP.md', SETUP_MD, 0o644],
@@ -417,6 +425,7 @@ const GENERATED_LITE = [
   ['setup.sh', SETUP_SH, 0o755],
   ['scripts/setup-config.mjs', SETUP_CONFIG_MJS, 0o644],
 ]
+const GENERATED_NAMES = GENERATED_LITE.map(([name]) => name)
 
 // ---------------------------------------------------------------------------
 // zip writer
@@ -446,7 +455,10 @@ function dosDateTime (date) {
   }
 }
 
-/** Write a ZIP with no extra fields and no comment: deflate unless storing is smaller. */
+// Write a ZIP with no extra fields and no comment: deflate unless storing is smaller. The stamp is the
+// DOS date/time every entry gets, and it is what makes two builds of the same tree differ: pin it with
+// SOURCE_DATE_EPOCH (or --stamp) for a byte-reproducible archive, so a published SHA-256 can be re-checked
+// by anyone from the same tree.
 function writeZip (file, entries, stamp) {
   const parts = []
   const central = []
@@ -551,6 +563,16 @@ function verifyZip (file, entries) {
 
 const digestSums = []
 
+// Reproducible-build stamp: SOURCE_DATE_EPOCH is the conventional knob, --stamp <ISO or epoch> the local one.
+const stampFlag = process.argv.indexOf('--stamp')
+const stampGiven = stampFlag >= 0 ? process.argv[stampFlag + 1] : undefined
+const stampEpoch = stampGiven ?? process.env.SOURCE_DATE_EPOCH
+const BUILD_STAMP = stampEpoch ? new Date(/^\d+$/.test(String(stampEpoch)) ? Number(stampEpoch) * 1000 : stampEpoch) : new Date()
+if (Number.isNaN(BUILD_STAMP.getTime())) {
+  console.error('--stamp / SOURCE_DATE_EPOCH is not a readable date: ' + stampEpoch)
+  process.exit(1)
+}
+
 function buildPackage ({ file, entries, required, forbiddenExtra = [] }) {
   const names = entries.map(entry => entry.name)
   const problems = []
@@ -569,7 +591,7 @@ function buildPackage ({ file, entries, required, forbiddenExtra = [] }) {
     return
   }
 
-  writeZip(file, entries, new Date())
+  writeZip(file, entries, BUILD_STAMP)
   verifyZip(file, entries)
 
   const bytes = statSync(file).size
@@ -590,13 +612,20 @@ const kept = files.filter(rel => !isExcluded(rel))
 const dropped = files.filter(rel => !kept.includes(rel))
 const read = rel => ({ name: rel, data: readFileSync(path.join(ROOT, rel)), mode: 0o644 })
 
-const liteEntries = [...liteFiles(kept).map(read), ...GENERATED_LITE.map(([name, text, mode]) => ({ name, data: Buffer.from(text, 'utf8'), mode }))].sort(byName)
+const liteGenerated = GENERATED_LITE
+  .filter(([name]) => !kept.includes(name))
+  // .gitattributes pins PowerShell scripts to CRLF; match that for the generated installer too.
+  .map(([name, text, mode]) => ({ name, mode, data: Buffer.from(name.endsWith('.ps1') ? text.replace(/\r?\n/g, '\r\n') : text, 'utf8') }))
+const liteEntries = [...liteFiles(kept).map(read), ...liteGenerated].sort(byName)
 const fullEntries = kept.map(read).sort(byName)
 
 if (!existsSync(DIST)) mkdirSync(DIST, { recursive: true })
 console.log(`qq-bridge-toolkit ${VERSION}`)
+console.log(`entry timestamps ${BUILD_STAMP.toISOString()}${stampEpoch ? ' (pinned)' : ' (now; set SOURCE_DATE_EPOCH or --stamp for a reproducible hash)'}`)
 console.log(`scanned ${files.length} files under ${path.relative(process.cwd(), ROOT) || '.'}, kept ${kept.length}`)
 if (dropped.length) console.log(`excluded: ${dropped.join(', ')}`)
+const shadowed = GENERATED_NAMES.filter(name => kept.includes(name))
+if (shadowed.length) console.log(`lite takes these from the tree instead of generating them: ${shadowed.join(', ')}`)
 
 buildPackage({
   file: path.join(DIST, `${PREFIX}-${VERSION}-lite.zip`),
@@ -608,6 +637,7 @@ buildPackage({
     [/(^|\/)(tests|\.bridge-test|dsh-onebot-bridge|dsh-bilibili-toolkit|dsh-code-toolkit)\//, 'source-route content in the lite package'],
     [/qq_simulator\.mjs$/, 'bridge-route simulator in the lite package'],
     [/^qq-bot\/(media|stickers)\//, 'private image library in the lite package'],
+    [/^scripts\/(build-release|push-github)\.\w+$/, 'maintainer-only script in the lite package'],
   ],
 })
 

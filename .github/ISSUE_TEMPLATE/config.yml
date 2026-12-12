@@ -1,0 +1,7 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Gateway questions (LuckyLilliaBot, OneBot 11, login and Auth Token)
+    url: https://github.com/LuckyLilliaDev/LuckyLilliaBot
+    description: >
+      Login, signing-service Auth Token, protocol and adapter behaviour belong to the gateway, not to this
+      repository. This project ships no QQ client, no protocol implementation and no signing service.

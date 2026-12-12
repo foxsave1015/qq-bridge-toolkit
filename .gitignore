@@ -5,9 +5,12 @@ vendor/
 # Node
 node_modules/
 npm-debug.log*
+__pycache__/
+.pytest_cache/
 
 # Local configuration and secrets: keep the example files, not the real ones.
 qq-bot/relay.config.json
+qq-bot/relay.config.container.json
 scripts/local.ps1
 .env
 *.env

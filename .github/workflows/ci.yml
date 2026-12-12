@@ -59,7 +59,7 @@ jobs:
               if (entry.isDirectory()) { if (!skip.has(entry.name)) walk(path.join(dir, entry.name)) }
               else if (/\.(js|mjs|cjs)$/.test(entry.name)) files.push(path.join(dir, entry.name))
             }
-          } '.')
+          })('.')
           const bad = []
           for (const file of files) {
             const result = spawnSync(process.execPath, ['--check', file], { stdio: 'inherit' })
@@ -69,7 +69,7 @@ jobs:
           if (bad.length) { console.error('failed: ' + bad.join(', ')); process.exit(1) }
           NODE
 
-      - name: Bridge harness (44 checks, mock gateway)
+      - name: Bridge harness (offline, mock gateway)
         shell: bash
         run: |
           # The harness drives .bridge-test/index.js, which imports @deepseek-ai/dsh-brand and
@@ -97,7 +97,12 @@ jobs:
           fi
           node .bridge-test/harness.mjs
 
-      - name: Relay test suite (offline: mock gateway + scripted model server)
+      - name: Outbound segment parser (offline, no model)
+        shell: bash
+        run: node tests/outbound_test.mjs
+        # Proves the media-root confinement and segment building without any process at all.
+
+      - name: Relay test suite (offline, mock gateway plus scripted model server)
         shell: bash
         run: node tests/relay_test.mjs
         # No --real here: CI has nothing on 127.0.0.1:8080. Add it in a self-hosted runner job if you have
@@ -114,6 +119,12 @@ jobs:
               py_compile.compile(f, doraise=True)
           print(f'py_compile: {len(files)} files ok')
           PY
+
+      - name: Bilibili offline test suite (no network)
+        shell: bash
+        run: python tests/bili_offline_test.py
+        # 129 tests, 0.2 s. Note the explicit path: unittest discover defaults to test*.py and would match
+        # nothing here, since these files are named *_test.py.
 
       - name: Build the release packages (assertions inside the script)
         shell: bash

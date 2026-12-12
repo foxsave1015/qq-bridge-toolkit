@@ -1,6 +1,6 @@
 {
   "name": "qq-toolkit",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "private": true,
   "type": "module",
   "description": "QQ chat plumbing for a self-hosted model: a DSH-free relay, a DeepSeek Harness OneBot 11 bridge, and Bilibili / repository tool bundles.",
