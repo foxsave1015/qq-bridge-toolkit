@@ -1,0 +1,125 @@
+# QQ Toolkit
+
+Connect a QQ account to a self-hosted chat model: an inbound OneBot 11 webhook, one conversation per QQ
+chat, and the reply sent back. Ships two independent ways to run the model side — a standalone relay that
+touches nothing else, and a plugin that drives a DeepSeek Harness session.
+
+Everything here is local-first: the model endpoint, the transcripts, and the tokens stay on your machine.
+
+## Status, honestly
+
+| Piece | State |
+|---|---|
+| `qq-bot/qq_relay.mjs` — DSH-free relay | working, 14 checks pass against a real local model, ~0.5 s round trip |
+| `dsh-onebot-bridge/` — Harness plugin | working, 43 checks pass; route confirmed live on a running Harness |
+| Gateway wiring to LuckyLilliaBot v9.0.13 | installed and configured, event signing verified against the gateway's own source |
+| **End-to-end with a real QQ account** | **blocked**: logging a personal QQ number into any supported gateway requires a signing-service Auth Token, which is an external account we cannot obtain from here |
+
+The last line is the whole remaining distance. Everything up to it has been executed and measured.
+
+## Layout
+
+```
+qq-bot/                the relay: webhook in, model call, send_msg out (no Harness session)
+dsh-onebot-bridge/     Harness plugin doing the same job through a session   [link-installed]
+dsh-bilibili-toolkit/  Bilibili read/post skills                            [link-installed]
+dsh-code-toolkit/      repo-map / change-review skills                      [link-installed]
+scripts/               install-llbot.ps1, set-ob11-token.mjs, qq-stack.ps1
+tests/                 relay tests, bundle checks, probes
+.bridge-test/          self-contained harness for the bridge (mock gateway)
+docs/                  handoff.md (running log of what was measured), qq-setup.md, findings.md
+vendor/                third-party gateway, created by scripts/install-llbot.ps1, not committed
+```
+
+The three `[link-installed]` directories are referenced by absolute path from the Harness profile, so
+they cannot be renamed or moved without re-linking. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Requirements
+
+- Node.js ≥ 22.13 (the relay uses only built-in `fetch`, `node:crypto`, `node:http`).
+- An OpenAI-compatible chat endpoint. Tested against a local llama.cpp-style server on
+  `http://127.0.0.1:8080/v1`.
+- A OneBot 11 gateway that still ships releases. As of 2026-12 this means **LuckyLilliaBot** (formerly
+  LLOneBot). NapCat ended, SnowLuma was taken private under a Tencent legal letter, and SnowCat was
+  archived three days after it opened — details and evidence in [docs/findings.md](docs/findings.md).
+- For the Harness route: DeepSeek Harness Desktop or CLI with a profile you can patch.
+
+## Quick start
+
+```sh
+# 1. install the gateway (download + SHA-256 check against GitHub's reported digest; starts nothing)
+pwsh -File scripts/install-llbot.ps1
+
+# 2. configure the relay: model id, prompt, allowlist
+cp qq-bot/relay.config.example.json qq-bot/relay.config.json   # then edit
+
+# 3. start both halves
+pwsh -File scripts/qq-stack.ps1 start
+
+# 4. give the gateway and the relay one shared token (reads ONEBOT_TOKEN / $DSH_HOME/.env, never prints it)
+node scripts/set-ob11-token.mjs
+
+# 5. log a QQ account in at http://127.0.0.1:3080  <- requires a signing-service Auth Token
+```
+
+`pwsh -File scripts/qq-stack.ps1 status` shows which ports are open and how much memory the stack costs.
+Until a QQ account is logged in, the gateway's OneBot 11 HTTP server stays closed by design.
+
+## Configuration
+
+| File | Purpose |
+|---|---|
+| `qq-bot/relay.config.json` | listen host/port, gateway URL, `allowFrom`, model endpoint and id, `systemPrompt`, reply cap. Gitignored; keep the example committed. |
+| `ONEBOT_TOKEN` (env) or `$DSH_HOME/.env` | the shared secret. It is both the bearer value the relay sends and the HMAC-SHA1 key the gateway signs webhook bodies with. Never put it in a config file that gets committed. |
+| `vendor/llbot/bin/llbot/data/instances/default/plugins.json` | the gateway side, written by `scripts/set-ob11-token.mjs`. |
+
+Two inbound auth forms are accepted, because real gateways differ: `Authorization: Bearer <token>`, and
+`X-Signature: sha1=<HMAC-SHA1 of the raw body>` keyed with the same token (what LuckyLilliaBot and
+LLOneBot send, with no Authorization header at all). Comparison is constant-time.
+
+## Testing
+
+```sh
+node .bridge-test/harness.mjs    # 43 checks: auth both ways, size cap, allowlist, session per chat,
+                                 # busy queue, reply shape, truncation, data.text segments
+node tests/relay_test.mjs        # 14 checks: same guards + a genuine Chinese round trip and memory
+node tests/relay_handshake.mjs   # posts a real signed event into a running relay
+python tests/bundle_check.py dsh-onebot-bridge
+```
+
+The harnesses run offline. `relay_test.mjs` needs a reachable model endpoint and will report the measured
+latency in its output.
+
+## Security model
+
+Fail-closed on every axis, by default rather than by configuration:
+
+- No token in the environment ⇒ the inbound route answers `503`.
+- Empty `allowFrom` ⇒ every sender is ignored, and the ignored id is logged so you can copy it.
+- Replies truncated to `maxReplyChars`; request bodies capped (`maxBodyBytes`, default 64 KiB).
+- Gateway listeners bind `127.0.0.1`; nothing here opens a public port.
+- The relay has **no tool execution**: a QQ message can only produce a chat reply. That is deliberate.
+- The bridge route is different in kind — a Harness session can have shell and file tools. Treat it as
+  remote code execution: keep `workspacePath` a scratch directory and `allowFrom` to your own ids.
+
+## Risk and compliance
+
+QQ automation through third-party clients is against Tencent's terms. Accounts used this way can be
+restricted or banned; run a throwaway account, not your main one. The upstream projects that made this
+possible have been shut down or driven underground precisely because of that pressure.
+
+This repository contains no QQ client, no protocol implementation, and no signing service. It talks to a
+gateway you install yourself, under that gateway's own license (LuckyLilliaBot is GPL-2.0 and
+source-available for non-commercial use; read its terms). `scripts/install-llbot.ps1` verifies that a
+download matches the digest GitHub reports for that release asset — that is a corruption/tamper check,
+not an attestation of authorship, and the Desktop binary ships unsigned.
+
+## Notes for your own setup
+
+`docs/handoff.md` is the operator's running log for one specific machine: measured numbers, dead ends,
+the exact commands that worked, and which claims are still unverified. It is written in Chinese and is not
+portable guidance — read `docs/qq-setup.md` for that.
+
+## License
+
+MIT — see [LICENSE](LICENSE). It covers only the code in this repository.

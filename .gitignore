@@ -1,0 +1,39 @@
+# Third-party runtimes and installs are never vendored into this repository.
+# vendor/llbot is created by scripts/install-llbot.ps1; see docs/qq-setup.md.
+vendor/
+
+# Node
+node_modules/
+npm-debug.log*
+
+# Local configuration and secrets: keep the example files, not the real ones.
+qq-bot/relay.config.json
+.env
+*.env
+!*.env.example
+
+# Runtime state
+qq-bot/sessions/
+qq-bot/relay.out
+qq-bot/relay.err
+run.out
+run.err
+*.log
+
+# The scratch directory an agent driven by the bridge is confined to.
+qq-bot-workspace/*
+!qq-bot-workspace/.gitkeep
+
+# Harness test scratch
+.bridge-test/ws/
+
+# Editor / OS noise
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+
+# Backups left behind by manual edits
+*.bak
+*.bak-*
