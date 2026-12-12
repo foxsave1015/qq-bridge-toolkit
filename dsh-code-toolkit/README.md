@@ -44,3 +44,14 @@ assets/change-review/scripts/change_review.py
 
 `SKILL.md` files are re-read on every load, so editing a skill body needs no reinstall; adding or
 removing a skill directory does.
+
+## `engineering-discipline`
+
+A working checklist rather than a tool: it is loaded whenever code, tests, docs, releases or CI are being
+written or reviewed. Every item in it names a defect that actually happened here — a CI step that was
+reported as added but never was, an assertion that accepted either outcome, a release archive that grew to
+554 MB because a QQ client was in the workspace, a cookie file a wide `git add` staged, a validator that
+rejected good and bad input alike for the same wrong reason.
+
+It exists because these failures repeat across sessions, and a rule that lives only in a conversation is lost
+with the conversation.

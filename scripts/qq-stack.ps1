@@ -1,4 +1,4 @@
-# Start / stop / inspect the QQ stack: the LuckyLilliaBot gateway (headless) and the DSH-free relay.
+﻿# Start / stop / inspect the QQ stack: the LuckyLilliaBot gateway (headless) and the DSH-free relay.
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/qq-stack.ps1 start | stop | status | logs
 #   (on PowerShell 7 use `pwsh -File ...`; a bare `& file.ps1` is usually blocked by the execution policy)
