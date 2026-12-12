@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36">
+  <defs>
+    <mask id="dct-lens" maskUnits="userSpaceOnUse">
+      <rect x="0" y="0" width="36" height="36" fill="#fff"/>
+      <circle cx="24.5" cy="22.8" r="3.3" fill="#000"/>
+    </mask>
+  </defs>
+  <g transform="translate(-1,0.5)">
+    <rect x="7" y="7" width="13" height="16" rx="1.6" fill="#7E9BB5"/>
+    <g mask="url(#dct-lens)">
+      <path d="M 13.1 10 H 23.5 L 27.5 14 V 27.4 A 1.6 1.6 0 0 1 25.9 29 H 13.1 A 1.6 1.6 0 0 1 11.5 27.4 V 11.6 A 1.6 1.6 0 0 1 13.1 10 Z" fill="#4F6E8C"/>
+      <path d="M 23.5 10 V 12.4 A 1.6 1.6 0 0 0 25.1 14 H 27.5 Z" fill="#9AB6CC"/>
+      <g fill="#C9D7E4">
+        <rect x="14.2" y="15.4" width="8.2" height="1.5" rx="0.75"/>
+        <rect x="14.2" y="18.4" width="11" height="1.5" rx="0.75"/>
+        <rect x="14.2" y="21.4" width="6.4" height="1.5" rx="0.75"/>
+        <rect x="16" y="24.4" width="7.2" height="1.5" rx="0.75"/>
+      </g>
+    </g>
+    <circle cx="24.5" cy="22.8" r="4.4" fill="none" stroke="#2F8F7E" stroke-width="2.2"/>
+    <line x1="27.6" y1="25.9" x2="29.9" y2="28.2" stroke="#2F8F7E" stroke-width="2.2" stroke-linecap="round"/>
+  </g>
+</svg>

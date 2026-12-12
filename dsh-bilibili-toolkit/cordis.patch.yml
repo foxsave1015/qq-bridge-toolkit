@@ -1,0 +1,4 @@
+- insert:
+    - id: bilibili-toolkit
+      name: '@local/dsh-bilibili-toolkit'
+      config: {}

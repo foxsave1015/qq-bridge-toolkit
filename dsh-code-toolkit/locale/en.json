@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Code toolkit",
+    "description": "Two coding-support skills for agent sessions. `repo-map` prints a bounded map of a repository — file counts, lines by language, densest directories, entry-point candidates, manifests, tooling, CI, and an optional definition outline — so an agent knows where to search before reading files. `change-review` summarizes a diff: per-file added and removed lines, symbols touched per hunk, and mechanical signals such as leftover debug output, TODO markers, credential-looking values, source changed without tests, and whitespace-only churn. Both are read-only Python scripts that cap every section and report truncation; change-review falls back to reading a diff file when the shell cannot execute git. Scripts need Python 3.9 or newer, and neither skill calls a model: they structure what your own agent then reviews."
+  }
+}

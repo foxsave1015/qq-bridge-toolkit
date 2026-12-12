@@ -1,0 +1,26 @@
+{
+  "name": "@local/dsh-bilibili-toolkit",
+  "version": "1.1.0",
+  "private": true,
+  "description": "Bilibili skills for agent sessions: read-only video, danmaku, comment and search access, plus an explicit-approval comment poster.",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "README.md",
+    "assets/bili-read/SKILL.md",
+    "assets/bili-read/scripts/bili.py",
+    "assets/bili-post/SKILL.md",
+    "assets/bili-post/scripts/bili_post.py",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" }
+  }
+}
