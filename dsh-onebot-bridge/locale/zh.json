@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "OneBot 桥（QQ）",
+    "description": "通过你自己运行的 OneBot 11 实现，把一个 QQ 会话接到一个 Harness 会话。它在 Harness web server 上注册一个 HTTP 路由（默认路径 /onebot）接收 OneBot 消息事件，把每个聊天映射到一个持久会话，把文本喂给 agent，并通过 OneBot 的 send_msg 接口把最终回答发回聊天。在 Plugins 里配置这一行：onebotUrl、path、tokenEnv、allowFrom、workspacePath、agentPreset。默认是安全关闭的，要你主动打开才生效：不设置 tokenEnv 时路由返回 503；allowFrom 为空时任何消息都被忽略——不把你自己的 QQ id 加进去，就没有消息能进到 agent。每条被放行的消息都会启动或继续一个会话，因此会产生模型请求；聊天文本在 workspacePath 里被处理，回答会发往 onebotUrl。两个风险由你承担：用第三方 OneBot 协议自动化 QQ 违反腾讯服务条款，账号可能被限制或封禁；而能被外部消息驱动的 agent 等于远程执行入口，所以 workspacePath 要用一个临时空目录。禁用该插件即移除路由；已有会话的日志保留。"
+  }
+}

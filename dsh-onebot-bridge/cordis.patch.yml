@@ -1,0 +1,24 @@
+- insert:
+    - id: onebot-bridge
+      name: '@local/dsh-onebot-bridge'
+      config:
+        # HTTP endpoint of your OneBot 11 implementation. LuckyLilliaBot (formerly LLOneBot) serves its
+        # OneBot 11 HTTP API on 127.0.0.1:3000 by default. NapCat ended (2026-11-12) and SnowLuma went
+        # private after a Tencent legal letter (2026-11-09), so do not chase either.
+        onebotUrl: 'http://127.0.0.1:3000'
+        # Inbound path on the Harness web server: http://<harness-host>:<port>/onebot
+        path: /onebot
+        # Name of the environment variable holding the shared token. The route accepts either
+        # `Authorization: Bearer <token>` or `X-Signature: sha1=<HMAC-SHA1 of the raw body keyed with the
+        # same token>`; the second is what LuckyLilliaBot/LLOneBot send when it reports an HTTP webhook,
+        # and it sends no Authorization header at all. Unset -> route answers 503.
+        tokenEnv: ONEBOT_TOKEN
+        # Fail-closed sender allowlist. Empty means every message is ignored.
+        # Entries look like "private:123456789" or "group:987654321".
+        allowFrom: []
+        # Workspace the agent runs in. Point this at a scratch directory, not a real project.
+        workspacePath: ''
+        # Optional agent preset id; omit to use the profile default.
+        agentPreset: standard
+        maxBodyBytes: 65536
+        maxReplyChars: 1000

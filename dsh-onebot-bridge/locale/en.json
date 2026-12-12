@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "OneBot bridge (QQ)",
+    "description": "Connects a QQ chat to a Harness session through a OneBot 11 implementation you run yourself. It registers an HTTP route on the Harness web server (default path /onebot) that accepts OneBot message events, maps each chat to one durable session, feeds the text to the agent, and posts the committed answer back through the OneBot send_msg API. Configure it on the row in Plugins: onebotUrl, path, tokenEnv, allowFrom, workspacePath, agentPreset. Safe by default and you must turn that off deliberately: with no tokenEnv set the route answers 503, and with an empty allowFrom every message is ignored, so nothing reaches an agent until you list your own QQ ids. Each allowed inbound message starts or continues a session and so sends model requests; the chat text is processed in workspacePath and answers leave to onebotUrl. Two risks you own: QQ automation over a third-party OneBot protocol is against Tencent's terms and can get the account restricted or banned, and an inbound chat that can run an agent is remote code execution, so keep workspacePath a scratch directory. Disable the bundle to drop the route; existing sessions keep their logs."
+  }
+}
