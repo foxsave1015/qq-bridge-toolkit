@@ -6,6 +6,14 @@ alongside it because the two share one test suite.
 
 ## [1.7.0] - 2026-12-13
 
+### Fixed
+- **`scripts/mutation-test.mjs` was line-ending dependent.** Two mutant patterns contained a newline; on
+  Windows the working tree is CRLF (`core.autocrlf=true`) and on CI it is LF, so the same commit measured
+  35 mutants locally and 37 on CI, and the documented-totals step failed on CI while passing here. Matching is
+  now EOL-agnostic and the file's original ending is preserved on write; the counts were confirmed identical
+  from an independent LF clone.
+
+
 ### Added
 - **`config.platform` now selects the adapter.** Until this it was read by nothing: the relay always built a
   OneBot 11 adapter unless a caller injected one, so `platform: satori` in the config silently kept speaking

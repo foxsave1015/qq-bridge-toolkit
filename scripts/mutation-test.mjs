@@ -79,17 +79,24 @@ try {
   for (const mutation of MUTATIONS) {
     if (only && mutation.group !== only) continue
     const target = path.join(work, mutation.file)
-    const source = readFileSync(target, 'utf8')
+    const raw = readFileSync(target, 'utf8')
+    // Normalise before matching. On Windows the working tree is CRLF (core.autocrlf=true) while the
+    // repository and CI checkouts are LF, so a pattern containing a newline matched on CI and not locally:
+    // the same commit reported different mutant counts on different machines, which then failed the
+    // documented-totals check. Patterns are now EOL-agnostic and the file's own ending is preserved.
+    const crlf = raw.includes('\r\n')
+    const source = crlf ? raw.replace(/\r\n/g, '\n') : raw
     if (!source.includes(mutation.find)) {
       invalid += 1
       console.log(`  INVALID   ${mutation.group}: pattern no longer present — ${mutation.note}`)
       continue
     }
-    writeFileSync(target, source.replace(mutation.find, mutation.replace), 'utf8')
+    const mutated = source.replace(mutation.find, mutation.replace)
+    writeFileSync(target, crlf ? mutated.replace(/\n/g, '\r\n') : mutated, 'utf8')
     const suite = SUITES[mutation.group]
     const result = spawnSync(process.execPath, [path.join(work, suite)], { cwd: work, encoding: 'utf8', timeout: 120000 })
     const red = result.status !== 0
-    writeFileSync(target, source, 'utf8')
+    writeFileSync(target, raw, 'utf8')
     if (red) { killed += 1; console.log(`  killed    ${mutation.group.padEnd(9)} ${mutation.note}`) }
     else { survived += 1; survivors.push(mutation); console.log(`  SURVIVED  ${mutation.group.padEnd(9)} ${mutation.note}  <- behaviour not covered`) }
   }
