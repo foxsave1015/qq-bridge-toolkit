@@ -6,7 +6,7 @@
 >
 > Automating a personal QQ account violates Tencent's terms of service and can get the account restricted or
 > permanently banned. Three gateways in this ecosystem were shut down or archived in 2026, one after a legal
-> letter. This code is substantially **AI-assisted**; its claims are backed by 980 reproducible offline
+> letter. This code is substantially **AI-assisted**; its claims are backed by 986 reproducible offline
 > checks and mutation testing rather than by being finished software. Use a throwaway account, read
 > **[DISCLAIMER.md](DISCLAIMER.md)** first, and do not run this if that risk is not yours to take.
 
@@ -20,7 +20,7 @@ Everything here is local-first: the model endpoint, the transcripts, and the tok
 
 | Piece | State |
 |---|---|
-| `qq-bot/qq_relay.mjs` — DSH-free relay | working; 980 offline Node checks across 13 suites in this repository, plus 250 Python tests in the separate [bilibili-toolkit](https://github.com/foxsave1015/bilibili-toolkit) |
+| `qq-bot/qq_relay.mjs` — DSH-free relay | working; 986 offline Node checks across 13 suites in this repository, plus 250 Python tests in the separate [bilibili-toolkit](https://github.com/foxsave1015/bilibili-toolkit) — and at start-up it verifies `llm.model` against the endpoint's `/models` catalogue (`modelProbe`, default on), because probing the local engine found that an unknown model returns HTTP 200 with a fabricated answer |
 | rich replies (image / sticker / quote / mention / voice / video / file) | works; confined by a media-root whitelist, 36 parser checks |
 | platform adapter layer | works; `qq-bot/core/bus.mjs` defines the contract and enforces declared capabilities, `adapters/onebot11.mjs` (QQ) and `adapters/telegram.mjs` (181 offline checks) implement it. The Telegram adapter has **never round-tripped to the real Bot API** from this repo — its tests are contract evidence, not service evidence |
 | per-chat personas, model routing, long-term memory, scheduler, vision/TTS/ASR providers | implemented, covered offline, and called by the relay (personas 64, routes 44, memory 115, schedule 174, media 73, speech 67); every external service path stays unverified until you configure one |
@@ -145,6 +145,14 @@ Two inbound auth forms are accepted, because real gateways differ: `Authorizatio
 `X-Signature: sha1=<HMAC-SHA1 of the raw body>` keyed with the same token (what LuckyLilliaBot and
 LLOneBot send, with no Authorization header at all). Comparison is constant-time.
 
+## Related projects
+
+- [`model-x-ray`](https://github.com/foxsave1015/model-x-ray) — conformance probes for OpenAI-compatible
+  endpoints in agent shape (tool-call streaming, `tool_choice`, `json_schema`, reasoning separation, usage,
+  error semantics). It is what found the unknown-model fabrication that this relay now checks at start-up.
+- [`bilibili-toolkit`](https://github.com/foxsave1015/bilibili-toolkit) — a separate repository for
+  Bilibili; no shared code in either direction.
+
 ## Testing
 
 The commands below assume `node` is on your `PATH`. It is not on every Windows install — if `npm run test`
@@ -153,7 +161,7 @@ CI sets the PATH itself, which is exactly why a documented command can pass in C
 
 
 The suite is measured, not just counted. `npm run test:mutation` breaks the source on purpose and requires
-the tests to go red; the current kill rate is **96% (25 of 26 mutants)**, and `docs/quality.md` names the
+the tests to go red; the current kill rate is **97% (28 of 29 mutants)**, and `docs/quality.md` names the
 survivor instead of hiding it. That process found 38%-coverage claims, an OR-assertion that masked dead
 code, and four shipped bugs — read it before trusting any green badge here.
 
@@ -163,7 +171,7 @@ node .bridge-test/harness.mjs     # 44 checks: auth both ways, size cap, allowli
 node tests/outbound_test.mjs      # 36 checks: segment parsing, media-root confinement, traversal, urls
 node tests/policy_test.mjs        # 52 checks: wake decisions, dedupe, listen windows, debouncing,
                                   # rate limits and cooldowns, webhook signature forms
-node tests/relay_test.mjs         # 79 checks: guards, wake policy, dedupe, self-echo, /listen, pairing
+node tests/relay_test.mjs         # 85 checks: guards, wake policy, dedupe, self-echo, /listen, pairing
                                   # codes, chunk splitting, usage counters — all offline
 python tests/bundle_check.py dsh-onebot-bridge
 

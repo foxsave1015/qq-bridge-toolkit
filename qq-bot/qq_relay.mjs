@@ -62,6 +62,11 @@ const DEFAULTS = {
   replyOnError: false,
   // Console watcher: `--watch` or {"watch":{"enabled":true}} prints one line per stage.
   watch: { enabled: false },
+  // Ask the endpoint which models it actually serves, and shout if the configured one is not among them.
+  // Not hypothetical: probing the local engine with a nonexistent model returned HTTP 200 and a plausible
+  // answer (see model-x-ray, docs/findings.md). A typo in `llm.model` therefore does not fail; it quietly
+  // changes what answers your chats. Disable with modelProbe:false if the host does not implement /models.
+  modelProbe: true,
   logLevel: 'info',
   // Burst merging is off by default: answering each message separately is the predictable behaviour.
   // /debounce 1200 turns it on, which is what a group conversation usually wants.
@@ -170,6 +175,7 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
     allowFrom,
     ownerIds,
     codes: new Map(),
+    model: { verified: 'unprobed', offered: 0 },
     startedAt: Date.now(),
     usage: { calls: 0, promptTokens: 0, completionTokens: 0, totalLatencyMs: 0, lastLatencyMs: 0, skipped: 0, limited: 0, errors: 0 },
   }
@@ -212,6 +218,7 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
     limits: limiter.stats(),
     usage: state.usage,
     capabilities: activeAdapter.capabilities,
+    modelVerified: state.model.verified,
     debounceMs,
     personas: personas.stats?.() ?? { loaded: 0 },
     routes: router.stats?.() ?? { profiles: 0 },
@@ -421,6 +428,34 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
     await outbound(inbound, segments)
   }
 
+  // Probe the catalogue rather than trusting the config string. `unknown` is a distinct answer on purpose:
+  // a host without /models is not the same situation as a host that lists models and does not list yours.
+  async function probeModel () {
+    if (!config.modelProbe) { state.model.verified = 'disabled'; return state.model }
+    const target = String(config.llm.model || '')
+    try {
+      const url = new URL('models', String(config.llm.baseURL).endsWith('/') ? config.llm.baseURL : `${config.llm.baseURL}/`)
+      const key = resolveApiKey(config)
+      const response = await fetch(url, { headers: key ? { authorization: `Bearer ${key}` } : {}, signal: AbortSignal.timeout(8000) })
+      if (!response.ok) {
+        state.model.verified = 'unknown'
+        logger.warn(`relay: ${describeEndpoint(config.llm)} /models answered http ${response.status}; cannot confirm model "${target}" exists`)
+        return state.model
+      }
+      const json = await response.json().catch(() => null)
+      const ids = Array.isArray(json?.data) ? json.data.map(m => String(m?.id ?? '')).filter(Boolean) : []
+      if (!ids.length) { state.model.verified = 'unknown'; logger.warn(`relay: /models returned no ids; cannot confirm model "${target}"`); return state.model }
+      if (ids.includes(target)) { state.model.verified = 'listed'; state.model.offered = ids.length; return state.model }
+      state.model.verified = 'missing'
+      state.model.offered = ids.length
+      logger.error(`relay: model "${target}" is not in the endpoint's list (${ids.length} offered: ${ids.slice(0, 6).join(', ')}${ids.length > 6 ? '…' : ''}). Some hosts answer anyway with a different model: fix llm.model before trusting any reply.`)
+    } catch (error) {
+      state.model.verified = 'unknown'
+      logger.warn(`relay: model probe failed (${error.message}); the configured model name is unverified`)
+    }
+    return state.model
+  }
+
   async function handle (req, res) {
     const reply = (status, object) => {
       const text = JSON.stringify(object)
@@ -512,6 +547,7 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
     adapter: activeAdapter,
     ready: Boolean(token),
     stats,
+    probeModel,
     wakeGate,
     limiter,
     debouncer,
@@ -548,6 +584,9 @@ export function startServer (relay, log = console) {
     log.log(`relay: allowFrom=${relay.config.allowFrom.length ? relay.config.allowFrom.join(',') : '(empty, ignoring all)'} chunk=${relay.config.maxReplyChars} debounce=${stats.debounceMs}ms`)
     log.log(`relay: wake=${relay.config.requireMention ? 'mention/nickname/listen' : `mention/nickname/listen or ${relay.config.wakeProbability * 100}% sampling`}, rate=${JSON.stringify(relay.config.rateLimit)}`)
     relay.discoverSelf().then(uin => { if (uin) log.log(`relay: account id ${uin} (own messages will be ignored)`) }).catch(() => {})
+    // Report the model name before any traffic: a wrong id is the cheapest mistake to make and the hardest
+    // to notice, because a fabrication looks exactly like an answer.
+    relay.probeModel().then(model => { if (model.verified === 'listed') log.log(`relay: model listed by the endpoint (${model.offered} offered)`) }).catch(() => {})
     resolve(server)
   }))
 }

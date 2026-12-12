@@ -4,6 +4,29 @@ All notable changes to this repository. Dates are ISO 8601. The bridge follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and semantic versioning; the relay is versioned
 alongside it because the two share one test suite.
 
+## [1.5.0] - 2026-12-13
+
+### Added
+- **The relay verifies its own model name at start-up.** `probeModel()` reads `GET <baseURL>/models` and
+  reports `listed` / `missing` / `unknown`, quoting the ids the endpoint does offer. Controlled by
+  `modelProbe` (default on; set false for hosts without a catalogue).
+  This came out of measuring the local inference engine with `model-x-ray`: a request for
+  `definitely-not-a-model` returned HTTP 200 with a plausible answer. A typo in `llm.model` therefore never
+  fails, it silently changes which model answers your chats.
+- `stats().modelVerified` exposes the state through `/status`.
+- A Related projects section linking the sibling repositories.
+
+### Fixed
+- The inference mock in the test harness had no `/models` route and parsed a body on GET, throwing inside the
+  handler and hanging the probe. A fixture gap: it would have hidden the new feature from every test written
+  against it.
+
+### Tests
+- 986 checks across 13 suites (was 980).
+- Three mutants attached to the new guard - catalogue ignored, opt-out ignored, `missing` downgraded to
+  `unknown` - all killed. Mutation kill rate 97% (28 of 29); the survivor is still the equivalent mutant in
+  the Telegram adapter, named in `docs/quality.md`.
+
 ## [1.4.0] - 2026-12-12
 
 ### Added
