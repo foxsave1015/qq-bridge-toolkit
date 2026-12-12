@@ -2,7 +2,7 @@
 // prove that a steered model cannot make the account upload files outside the media roots.
 //
 //   node tests/outbound_test.mjs
-import { loadStickers, parseRichReply, formatCapabilityNote, stickerNames } from '../qq-bot/outbound.mjs'
+import { loadStickers, parseRichReply, formatCapabilityNote, stickerNames, summarizeInbound } from '../qq-bot/outbound.mjs'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -75,6 +75,24 @@ console.log('\n8) capability note tells the model what it may emit')
 const note = formatCapabilityNote({ library, allowUrls: true, mediaRoots: [media] })
 check('lists sticker names', note.includes('ok') && note.includes('thumbs-up'), note)
 check('mentions reply and image', /\[reply\]/.test(note) && /\[image:/.test(note))
+
+console.log('\n9) voice / video / file segments (standard OneBot 11 fields)')
+const voice = parseRichReply('[voice: ' + path.join(media, 'in.jpg') + ']', { library, mediaRoots: [media] })
+check('voice becomes a record segment with file', voice.segments[0]?.type === 'record' && voice.segments[0]?.data?.file === path.join(media, 'in.jpg'), JSON.stringify(voice.segments))
+const video = parseRichReply('[video: https://example.com/v.mp4]', { library, mediaRoots: [] })
+check('video url accepted', video.segments[0]?.type === 'video' && video.segments[0]?.data?.url === 'https://example.com/v.mp4', JSON.stringify(video.segments))
+const file = parseRichReply('[file: ' + path.join(media, 'in.jpg') + ']', { library, mediaRoots: [media] })
+check('file segment carries name too', file.segments[0]?.type === 'file' && file.segments[0]?.data?.name === 'in.jpg', JSON.stringify(file.segments))
+check('file outside roots still refused', parseRichReply('[file: C:\\Users\\x\\secret.txt]', { library, mediaRoots: [media] }).segments.length === 0)
+
+console.log('\n10) inbound media is described, not dropped')
+check('text passthrough', summarizeInbound([{ type: 'text', data: { text: 'hi' } }]) === 'hi')
+check('image described', /image/.test(summarizeInbound([{ type: 'image', data: { file: 'x' } }])), summarizeInbound([{ type: 'image', data: {} }]))
+check('image description admits it is not read', /does not read image content/.test(summarizeInbound([{ type: 'image', data: {} }])))
+check('voice described', /voice/.test(summarizeInbound([{ type: 'record', data: {} }])))
+check('file name surfaced', summarizeInbound([{ type: 'file', data: { name: 'report.pdf' } }]).includes('report.pdf'))
+check('mixed text and image kept in order', summarizeInbound([{ type: 'image', data: {} }, { type: 'text', data: { text: '看这个' } }]).includes('看这个'))
+check('empty array yields empty string', summarizeInbound([]) === '')
 
 rmSync(tmp, { recursive: true, force: true })
 console.log(`\n${failures.length === 0 ? 'ALL CHECKS PASSED' : `${failures.length} CHECK(S) FAILED`}`)

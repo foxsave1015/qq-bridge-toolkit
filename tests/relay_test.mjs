@@ -170,10 +170,21 @@ await new Promise(resolve => {
 })
 check('timeout is not retried', llmCalls.length === callsBefore + 1, `extra calls=${llmCalls.length - callsBefore}`)
 
+console.log('\n8) inbound media becomes a described turn; voice goes back out')
+writeFileSync(path.join(media, 'note.amr'), 'x')
+replies = [{ text: '我看不见图 [voice: ' + path.join(media, 'note.amr') + ']' }]
+await report({ post_type: 'message', message_type: 'private', user_id: 111, message_id: 9500, message: [{ type: 'image', data: { file: 'abc123' } }, { type: 'text', data: { text: '看这张' } }] })
+await settle(sent.length + 1)
+const mediaTurn = llmCalls.at(-1)
+check('image described to the model', /does not read image content/.test(mediaTurn?.messages?.at(-1)?.content ?? ''), JSON.stringify(mediaTurn?.messages?.at(-1)?.content))
+check('the text part survived alongside the image', /看这张/.test(mediaTurn?.messages?.at(-1)?.content ?? ''))
+const mediaOut = sent.at(-1)
+check('voice emitted as a record segment', Array.isArray(mediaOut?.message) && mediaOut.message.some(s => s.type === 'record' && String(s.data?.file).endsWith('note.amr')), JSON.stringify(mediaOut?.message))
+
 server.close(); gateway.close(); llm.close()
 
 if (process.argv.includes('--real')) {
-  console.log('\n8) optional: one round trip against the configured real model')
+  console.log('\n9) optional: one round trip against the configured real model')
   const real = relayModule.loadConfig()
   const realBaseline = { logs: warnLog.length }
   if (!real.llm.model) { console.log('  skip: relay.config.json has no llm.model') }

@@ -7,9 +7,13 @@ alongside it because the two share one test suite.
 ## [1.3.0] - 2026-12-12
 
 ### Added
-- Rich outbound replies from the relay: `[reply]`, `[at: <qq>|all]`, `[face: <id>]`,
-  `[sticker: <name>]`, `[image: <path>|<url>]` are parsed out of the model's text into OneBot 11
-  segments. Group replies are quoted automatically (`quoteReplies`).
+- More outbound segment types on the relay: `[voice: …]` (record), `[video: …]`, `[file: …]` with the
+  standard OneBot 11 fields, subject to the same media-root whitelist.
+- Inbound media is no longer dropped: an image or voice message now enters the conversation as a plain
+  description that states the relay does not read the content.
+- `.env.example` documenting `ONEBOT_TOKEN` and provider key variables.
+- 36 offline parser checks and 27 relay checks (previously 26); the whole offline suite is now 107 checks
+  counting the bridge harness at 44.
 - Sticker library: a directory of images, optionally with `stickers.json` for names and tags; the
   available names are injected into the system prompt so the model knows what it may emit.
 - `llm.apiKeyEnv` so hosted-provider keys stay out of config files, and a retry policy that handles
@@ -21,8 +25,10 @@ alongside it because the two share one test suite.
 - `.env.example` documenting `ONEBOT_TOKEN` and provider key variables.
 
 ### Documented as out of scope
-- Posting QQ Zone dynamics. The gateway contains `SQQzoneSvc.shuoshuo` / `publishmood` internally but
-  exposes nothing of the sort to clients, so the relay does not pretend otherwise.
+- Posting QQ Zone dynamics. Measured, not assumed: scanning the installed gateway's 1052 js files finds
+  zero protobuf definitions and zero helpers for `SQQzoneSvc.shuoshuo` / `publishmood`; those names only
+  appear inside signature/risk cmd lists. There is nothing to "expose" — supporting it means implementing
+  Qzone publishing in the gateway first, and that cannot be verified without a logged-in account.
 
 ## [1.2.1] - 2026-12-12
 

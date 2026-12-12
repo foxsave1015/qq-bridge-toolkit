@@ -16,7 +16,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chatCompletion, describeEndpoint, resolveApiKey } from './llm.mjs'
-import { formatCapabilityNote, loadStickers, parseRichReply, stickerNames } from './outbound.mjs'
+import { formatCapabilityNote, loadStickers, parseRichReply, stickerNames, summarizeInbound } from './outbound.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const DSH_HOME = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
@@ -110,11 +110,6 @@ export function textOf (message) {
     .trim()
 }
 
-function nonTextKinds (message) {
-  if (!Array.isArray(message)) return []
-  return [...new Set(message.filter(part => part?.type && part.type !== 'text').map(part => part.type))]
-}
-
 const historyFile = (config, key) => path.join(config.historyDir, `${key.replace(/[^a-zA-Z0-9_-]/g, '_')}.json`)
 
 function loadHistory (config, key) {
@@ -183,9 +178,9 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
     ? `${config.systemPrompt}\n\n${formatCapabilityNote({ library, allowUrls: config.allowImageUrls, mediaRoots: config.mediaRoots })}`
     : config.systemPrompt
 
-  async function process (event, key) {
+  async function process (event, key, inbound) {
     const history = loadHistory(config, key)
-    history.push({ role: 'user', content: textOf(event.message) })
+    history.push({ role: 'user', content: inbound })
     try {
       const raw = await chatCompletion(config.llm, [{ role: 'system', content: prompt }, ...history], { log })
       const parsed = parseRichReply(raw, {
@@ -245,14 +240,13 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
       if (event.post_type !== 'message') return
       const key = senderKey(event)
       if (!allowFrom.has(key)) { log.log(`relay: ignored message from ${key} (not in allowFrom)`); return }
-      if (!textOf(event.message)) {
-        const kinds = nonTextKinds(event.message)
-        log.log(`relay: ${key} sent no text${kinds.length ? ` (segments: ${kinds.join(',')}; text-only for now)` : ''}`)
-        return
-      }
+      // A photo or voice note becomes a described turn rather than disappearing: silently dropping inbound
+      // media is how "it never answers" bugs start.
+      const inbound = summarizeInbound(event.message)
+      if (!inbound) { log.log(`relay: ${key} sent an empty message`); return }
       if (busy.has(key)) log.log(`relay: ${key} still busy, this message waits its turn`)
       busy.add(key)
-      queue.chain = queue.chain.then(() => process(event, key)).catch(error => { busy.delete(key); log.error(`relay: ${error.message}`) })
+      queue.chain = queue.chain.then(() => process(event, key, inbound)).catch(error => { busy.delete(key); log.error(`relay: ${error.message}`) })
     })
   }
 

@@ -27,11 +27,14 @@ Checked against the gateway's own shipped code (`node scripts/probe-gateway-acti
 | text, mentions, built-in QQ faces | works | `[at: 12345]`, `[at: all]`, `[face: 178]` |
 | images from a local library or by URL | works | `[sticker: thumbs-up]`, `[image: https://…]` |
 | quoting the message being answered | works | `[reply]`, automatic in groups |
-| voice, video, files, JSON cards, merged forwards | protocol supports them; the relay does not emit them yet | |
-| **posting to QQ Zone (空间动态)** | **not available** | the gateway has `SQQzoneSvc.*` calls internally, but exposes no such action over OneBot 11, Satori `internal/*`, or the native surface |
+| voice, video, files | works | `[voice: <file>]`, `[video: <file>\|url]`, `[file: <file>]` (standard OneBot 11 fields) |
+| inbound photos / voice notes | described, not read | an image or voice message still becomes a turn: `[user sent an image; the relay does not read image content]` |
+| JSON cards, merged forwards, screen effects | gateway accepts the types; the relay does not emit them | their action parameters appear in nothing shipped here, so nothing was guessed |
+| **posting to QQ Zone (空间动态)** | **not available** | measured: scanning the installed gateway's 1052 js files finds **zero** protobuf definitions and zero helpers for `SQQzoneSvc.shuoshuo`/`publishmood`; the 67 mentions are all strings in signature/risk cmd lists. There is nothing to expose — that would mean implementing Qzone publishing inside the gateway, unverifiable without a logged-in account |
 
-Local image paths are refused unless they sit under a configured `mediaRoots`. That is a security
-boundary, not a convenience: the parsed text comes from a model anyone on QQ can steer.
+Local image/voice/video/file paths are refused unless they sit under a configured `mediaRoots`. That is a
+security boundary, not a convenience: the parsed text comes from a model anyone on QQ can steer, and an
+unguarded `[file: C:\Users\…\secrets.txt]` would make your account upload local files.
 
 ## Layout
 

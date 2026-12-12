@@ -7,7 +7,10 @@ import path from 'node:path'
 import { readdirSync, readFileSync } from 'node:fs'
 
 // [image: ...] [face: 178] [sticker: thumbs-up] [at: 123456 | at: all] [reply]
-const TOKEN = /\[(image|face|sticker|at|reply)(?:[:=]\s*([^\]\n]*))?\]/gi
+// [voice: ...] [video: ...] [file: ...] use the standard OneBot 11 field names (file/url, file/name).
+// Types beyond these are deliberately absent: the gateway's outbound switch is the authority, and nothing
+// here emits a segment that switch does not accept.
+const TOKEN = /\[(image|voice|video|file|face|sticker|at|reply)(?:[:=]\s*([^\]\n]*))?\]/gi
 const URL_RE = /^https?:\/\/\S+$/i
 
 function underRoots (target, roots) {
@@ -85,14 +88,16 @@ export function parseRichReply (text, { library = new Map(), mediaRoots = [], al
       if (hit) segments.push({ type: 'image', data: { file: hit.file } })
       else rejected.push(`sticker:${arg || '(empty)'}`)
     }
-    else if (kind === 'image') {
+    else if (kind === 'image' || kind === 'voice' || kind === 'video' || kind === 'file') {
+      const type = kind === 'voice' ? 'record' : kind
       if (URL_RE.test(arg)) {
-        if (allowUrls) segments.push({ type: 'image', data: { url: arg } })
-        else rejected.push('image:url-disabled')
+        if (!allowUrls) { rejected.push(`${kind}:url-disabled`); continue }
+        const name = kind === 'file' ? nameFromUrl(arg) : ''
+        segments.push({ type, data: { url: arg, ...(name ? { name } : {}) } })
       } else {
         const safe = arg && underRoots(arg, mediaRoots)
-        if (safe) segments.push({ type: 'image', data: { file: safe } })
-        else rejected.push(`image:${arg ? 'path outside mediaRoots' : '(empty)'}`)
+        if (safe) segments.push({ type, data: { file: safe, ...(kind === 'file' ? { name: path.basename(safe) } : {}) } })
+        else rejected.push(`${kind}:${arg ? 'path outside mediaRoots' : '(empty)'}`)
       }
     }
   }
@@ -101,6 +106,39 @@ export function parseRichReply (text, { library = new Map(), mediaRoots = [], al
 }
 
 /** Render the media vocabulary into a system-prompt addendum, so the model knows what it may emit. */
+function nameFromUrl (url) {
+  try { return path.basename(new URL(url).pathname) || '' } catch { return '' }
+}
+
+/**
+ * Describe what a non-text inbound message contains, so a photo or voice note becomes a conversation turn
+ * instead of vanishing. The relay does not download or transcribe media; it says so plainly.
+ */
+export function summarizeInbound (message) {
+  if (!Array.isArray(message)) return String(message ?? '').trim()
+  const parts = []
+  for (const segment of message) {
+    const type = String(segment?.type ?? '')
+    if (!type) continue
+    if (type === 'text') {
+      const text = String(segment?.data?.text ?? segment?.text ?? '').trim()
+      if (text) parts.push(text)
+    } else if (type === 'image') {
+      parts.push('[user sent an image; the relay does not read image content]')
+    } else if (type === 'record') {
+      parts.push('[user sent a voice message; the relay does not transcribe it]')
+    } else if (type === 'video') {
+      parts.push('[user sent a video]')
+    } else if (type === 'file') {
+      const name = String(segment?.data?.name ?? '').trim()
+      parts.push(name ? `[user sent a file: ${name}]` : '[user sent a file]')
+    } else {
+      parts.push(`[user sent a ${type} message]`)
+    }
+  }
+  return parts.join('\n').trim()
+}
+
 export function formatCapabilityNote ({ library, allowUrls, mediaRoots }) {
   const names = stickerNames(library)
   const lines = ['You may emit these directives inside your reply:']
@@ -108,7 +146,7 @@ export function formatCapabilityNote ({ library, allowUrls, mediaRoots }) {
   lines.push('- [at: <qq number>] or [at: all] mention')
   lines.push('- [face: <id>] a built-in QQ face')
   if (names.length) lines.push(`- [sticker: <name>] one of: ${names.join(', ')}`)
-  if (mediaRoots.length) lines.push('- [image: <file>] an image from the local library')
+  if (mediaRoots.length) lines.push('- [image: <file>] an image, [voice: <file>] a voice note, [video: <file>], [file: <file>] a file')
   if (allowUrls) lines.push('- [image: <http(s) url>] an image by URL')
   return lines.join('\n')
 }
