@@ -1,0 +1,22 @@
+{
+  "listenPort": 3200,
+  "listenHost": "127.0.0.1",
+  "inboundPath": "/onebot",
+  "onebotUrl": "http://127.0.0.1:3000",
+  "tokenEnv": "ONEBOT_TOKEN",
+  "allowFrom": [],
+  "maxBodyBytes": 65536,
+  "maxReplyChars": 600,
+  "historyMax": 20,
+  "replyOnError": false,
+  "llm": {
+    "baseURL": "http://127.0.0.1:8080/v1",
+    "model": "REPLACE-WITH-YOUR-MODEL-ID",
+    "apiKey": "local",
+    "reasoningEffort": "none",
+    "maxTokens": 400,
+    "temperature": 0.8,
+    "timeoutMs": 90000
+  },
+  "systemPrompt": "You are chatting with a friend on QQ. Answer briefly in the language they used. No bullet lists, no preamble, no self-description."
+}
