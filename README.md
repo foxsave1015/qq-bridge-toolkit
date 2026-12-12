@@ -2,6 +2,14 @@
 
 [![CI](https://github.com/foxsave1015/qq-bridge-toolkit/actions/workflows/ci.yml/badge.svg)](https://github.com/foxsave1015/qq-bridge-toolkit/actions/workflows/ci.yml)
 
+> **EXPERIMENTAL · NOT FOR PRODUCTION · RESEARCH AND PERSONAL USE ONLY**
+>
+> Automating a personal QQ account violates Tencent's terms of service and can get the account restricted or
+> permanently banned. Three gateways in this ecosystem were shut down or archived in 2026, one after a legal
+> letter. This code is substantially **AI-assisted**; its claims are backed by 1021 reproducible offline
+> checks and mutation testing rather than by being finished software. Use a throwaway account, read
+> **[DISCLAIMER.md](DISCLAIMER.md)** first, and do not run this if that risk is not yours to take.
+
 Connect a QQ account to a self-hosted chat model: an inbound OneBot 11 webhook, one conversation per QQ
 chat, and the answer sent back. Ships two independent ways to run the model side — a standalone relay that
 touches nothing else, and a plugin that drives a DeepSeek Harness session.

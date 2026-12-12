@@ -1,0 +1,71 @@
+name: Feature request
+description: Propose something this toolkit should be able to do
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before proposing: this project's constraint is not effort, it is **what can be verified**.
+        Anything that needs a logged-in QQ account, a signing service, or a hosted model provider is
+        hard to prove correct from a CI job, and unverified code here is a liability rather than a
+        feature. Say how the change could be tested offline, or accept that it will be labelled
+        `unverified`.
+
+        Read `DISCLAIMER.md` §3 and §6 first. Requests whose purpose is to evade platform controls,
+        post at scale, or pass a bot off as a person will be closed without argument.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you actually trying to do?
+      description: The task, not the feature. "I want X to stop happening when Y" beats a spec.
+      placeholder: |
+        I run a bot in three groups and it answers every message, which costs tokens and is annoying.
+    validations:
+      required: true
+  - type: textarea
+    id: current
+    attributes:
+      label: What does the project do today, and where did you look?
+      description: >
+        List the files, docs or tests you read. Half of "missing features" are already there under a
+        name you did not find — wake policy, rate limits, listen windows, pairing codes, chunking and
+        per-chat personas all exist.
+      placeholder: docs/qq-setup.md §5, qq-bot/policy.mjs …
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: The change you propose
+      description: Behaviour and configuration shape, not implementation. If you have an implementation, open a PR instead.
+    validations:
+      required: true
+  - type: textarea
+    id: test
+    attributes:
+      label: How would you prove it works?
+      description: >
+        The honest bar: an offline test that fails when the behaviour is broken, or a mutation that the
+        suite currently cannot kill. If it can only be checked by hand against a live account, say so.
+      placeholder: |
+        A relay test that sends N messages inside the debounce window and asserts one model call, then
+        checks that removing the window logic makes the test fail.
+    validations:
+      required: true
+  - type: textarea
+    id: risk
+    attributes:
+      label: Does this touch QQ login, signing, injection, or posting?
+      description: If yes, name the risk and how the change stays inside DISCLAIMER.md §6.
+    validations:
+      required: true
+  - type: checkboxes
+    attributes:
+      label: Confirmations
+      options:
+        - label: I read DISCLAIMER.md and understand the account-ban and ToS exposure
+          required: true
+        - label: I checked the docs, CHANGELOG and existing tests for an existing answer
+          required: true
+        - label: I understand that unverified features get labelled unverified, not shipped quietly
+          required: true
