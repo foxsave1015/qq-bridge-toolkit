@@ -134,6 +134,24 @@ check('an empty secret refuses everything', verifyWebhook(body, { authorization:
 check('the digest must match byte for byte', verifyWebhook(body, { 'x-signature': sign(body).replace('sha1=', 'SHA1=') }, secret) === false)
 check('a bearer token alone with no signature still passes', verifyWebhook(body, { authorization: `Bearer ${secret}` }, secret) === true)
 
+console.log('\n8) the unanswerable buffer is bounded, and backoff really grows')
+const bounded = createWakeGate({ requireMention: true }, quiet)
+for (let i = 0; i < 260; i += 1) bounded.decide(group('777', { id: `b${i}` }), { text: `闲聊${i}`, senderKey: 'group:777' })
+check('buffer never exceeds its cap', bounded.buffered('group:777').length === 200, `len=${bounded.buffered('group:777').length}`)
+check('the oldest entries are the ones dropped', bounded.buffered('group:777')[0].text === '闲聊60', bounded.buffered('group:777')[0].text)
+check('the newest entry is retained', bounded.buffered('group:777').at(-1).text === '闲聊259', bounded.buffered('group:777').at(-1).text)
+
+const growing = createRateLimiter({ perChat: 1, perGlobal: 100 })
+const b1 = growing.noteFailure('private:31', now)
+const b2 = growing.noteFailure('private:31', now + 1)
+const b3 = growing.noteFailure('private:31', now + 2)
+check('cooldown grows strictly, not flat', b2 > b1 && b3 > b2, `${b1} -> ${b2} -> ${b3}`)
+const capped2 = createRateLimiter({ perChat: 1, perGlobal: 100, maxCooldownMs: 3000 })
+let lastBackoff = 0
+for (let i = 0; i < 10; i += 1) lastBackoff = capped2.noteFailure('private:32', now + i)
+check('growth is capped', lastBackoff <= 3000 && lastBackoff > 1000, String(lastBackoff))
+check('a cooling chat is refused before any slot is consumed', capped2.check('private:32', now + 11) .reason === 'cooldown', JSON.stringify(capped2.check('private:32', now + 11)))
+
 console.log(`\n${failures.length === 0 ? 'ALL CHECKS PASSED' : `${failures.length} CHECK(S) FAILED`}`)
 for (const failure of failures) console.log(' - ' + failure)
 process.exit(failures.length === 0 ? 0 : 1)

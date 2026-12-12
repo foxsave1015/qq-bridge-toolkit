@@ -1,0 +1,93 @@
+// Mutation testing: break the source on purpose and require the suite to go red.
+//
+//   node scripts/mutation-test.mjs            # all targets
+//   node scripts/mutation-test.mjs policy     # one target file group
+//
+// A green suite proves nothing by itself. If a semantic change to the code does not fail a test, that
+// behaviour is not covered no matter how many checks the file counts. Surviving mutants are reported;
+// they are the honest measure of the suite's strength.
+import { readFileSync, writeFileSync, mkdirSync, rmSync, cpSync, mkdtempSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
+
+// Each mutation is a real behaviour change, not a syntax break: comparisons flipped, guards removed,
+// clamps dropped, off-by-one. `file` + `find` must exist verbatim, otherwise the mutant is reported
+// invalid rather than silently skipped.
+const MUTATIONS = [
+  { group: 'policy', file: 'qq-bot/policy.mjs', find: 'if (seen.has(key)) return { wake: false, reason: \'duplicate\'', replace: 'if (false) return { wake: false, reason: \'duplicate\'' , note: 'dedupe disabled' },
+  { group: 'policy', file: 'qq-bot/policy.mjs', find: 'Math.max(0, Math.min(LISTEN_MAX_MINUTES, parsed))', replace: 'parsed', note: 'listen clamp removed' },
+  { group: 'policy', file: 'qq-bot/policy.mjs', find: 'if (list.length > BUFFER_LIMIT) list.splice(0, list.length - BUFFER_LIMIT)', replace: '', note: 'buffer bound removed' },
+  { group: 'policy', file: 'qq-bot/policy.mjs', find: 'const backoff = Math.min(maxCooldownMs, Math.max(1000, previous * 2))', replace: 'const backoff = 1000', note: 'cooldown growth removed' },
+  { group: 'policy', file: 'qq-bot/policy.mjs', find: 'if (selfUin && sender === selfUin)', replace: 'if (false)', note: 'self-echo filter removed' },
+  { group: 'outbound', file: 'qq-bot/outbound.mjs', find: 'return roots.some(root => {', replace: 'return true || roots.some(root => {', note: 'media-root confinement removed' },
+  { group: 'outbound', file: 'qq-bot/outbound.mjs', find: 'if (type === \'text\') {', replace: 'if (false) {', note: 'inbound text extraction removed' },
+  { group: 'outbound', file: 'qq-bot/outbound.mjs', find: 'if (!given.toLowerCase().startsWith(\'sha1=\')) return false', replace: '', note: 'signature prefix check removed', in: 'relay' },
+  { group: 'chunk', file: 'qq-bot/chunk.mjs', find: 'const room = limit - size', replace: 'const room = limit * 4 - size', note: 'chunk cap widened' },
+  { group: 'chunk', file: 'qq-bot/chunk.mjs', find: 'if (segment.type !== \'text\') { push(segment); continue }', replace: 'if (segment.type === \'__never__\') { push(segment); continue }', note: 'media segments no longer passthrough' },
+  { group: 'relay', file: 'qq-bot/qq_relay.mjs', find: 'if (!token) return reply(503', replace: 'if (false) return reply(503', note: 'fail-closed 503 removed' },
+  { group: 'relay', file: 'qq-bot/qq_relay.mjs', find: 'if (!allowFrom.has(chatKey) && !(matched?.entry && matched.entry.permission === \'anyone\'))', replace: 'if (false)', note: 'allowlist gate removed' },
+  { group: 'relay', file: 'qq-bot/qq_relay.mjs', find: 'state.usage.skipped += 1', replace: 'state.usage.skipped += 0', note: 'skipped counter neutered' },
+  { group: 'relay', file: 'qq-bot/qq_relay.mjs', find: 'const allowance = limiter.check(chatKey)', replace: 'const allowance = { allowed: true }', note: 'rate limiter bypassed' },
+  { group: 'schedule', file: 'qq-bot/core/schedule.mjs', find: 'if (!task.everyMs && !task.cronSpec && !task.atMs) { state.corruptReads += 1; task.enabled = false }', replace: 'if (false) { state.corruptReads += 1; task.enabled = false }', note: 'ruleless task stays live and can spam' },
+  { group: 'adapter', file: 'qq-bot/adapters/onebot11.mjs', find: 'if (safeEqual(bearer, secret)) return true', replace: 'if (false) return true', note: 'bearer check removed' },
+  { group: 'adapter', file: 'qq-bot/adapters/onebot11.mjs', find: 'return safeEqual(given, `sha1=${createHmac(\'sha1\', secret).update(raw).digest(\'hex\')}`)', replace: 'return given.length > 5', note: 'signature no longer verified' },
+  { group: 'commands', file: 'qq-bot/core/commands.mjs', find: 'if (entry.permission === \'owner\' && !ctx.isOwner)', replace: 'if (false)', note: 'owner permission gate removed' },
+  { group: 'commands', file: 'qq-bot/core/commands.mjs', find: 'if (meta.usedBy) return { reply: \'that code was already used.\' }', replace: '', note: 'pairing code single-use removed' },
+  { group: 'memory', file: 'qq-bot/core/memory.mjs', find: 'if (firstSensitive(normalized)', replace: 'if (false && firstSensitive(normalized)', note: 'secret-storage filter removed' },
+  { group: 'telegram', file: 'qq-bot/adapters/telegram.mjs', find: 'if (!given) return false', replace: 'if (false) return false', note: 'missing webhook secret accepted' },
+  { group: 'routes', file: 'qq-bot/core/routes.mjs', find: 'out.length < MAX_CANDIDATES', replace: 'true', note: 'candidate ceiling removed' },
+  { group: 'personas', file: 'qq-bot/core/personas.mjs', find: 'if (!isPersonaName(name))', replace: 'if (false)', note: 'persona name validation removed' },
+]
+
+const SUITES = {
+  policy: 'tests/policy_test.mjs', outbound: 'tests/outbound_test.mjs', chunk: 'tests/relay_test.mjs',
+  relay: 'tests/relay_test.mjs', adapter: 'tests/relay_test.mjs', commands: 'tests/relay_test.mjs',
+  memory: 'tests/memory_test.mjs', schedule: 'tests/schedule_test.mjs', telegram: 'tests/telegram_test.mjs',
+  routes: 'tests/routes_test.mjs', personas: 'tests/personas_test.mjs',
+}
+
+const only = process.argv[2]
+const work = mkdtempSync(path.join(os.tmpdir(), 'mutants-'))
+try {
+  for (const dir of ['qq-bot', 'tests', '.bridge-test']) {
+    cpSync(path.join(ROOT, dir), path.join(work, dir), { recursive: true, filter: src => !src.includes('node_modules') || src.includes('.bridge-test') })
+  }
+
+  let killed = 0
+  let survived = 0
+  let invalid = 0
+  const survivors = []
+
+  for (const mutation of MUTATIONS) {
+    if (only && mutation.group !== only) continue
+    const target = path.join(work, mutation.file)
+    const source = readFileSync(target, 'utf8')
+    if (!source.includes(mutation.find)) {
+      invalid += 1
+      console.log(`  INVALID   ${mutation.group}: pattern no longer present — ${mutation.note}`)
+      continue
+    }
+    writeFileSync(target, source.replace(mutation.find, mutation.replace), 'utf8')
+    const suite = SUITES[mutation.group]
+    const result = spawnSync(process.execPath, [path.join(work, suite)], { cwd: work, encoding: 'utf8', timeout: 120000 })
+    const red = result.status !== 0
+    writeFileSync(target, source, 'utf8')
+    if (red) { killed += 1; console.log(`  killed    ${mutation.group.padEnd(9)} ${mutation.note}`) }
+    else { survived += 1; survivors.push(mutation); console.log(`  SURVIVED  ${mutation.group.padEnd(9)} ${mutation.note}  <- behaviour not covered`) }
+  }
+
+  const measured = killed + survived
+  console.log(`\nmutants: ${measured} applied, ${killed} killed, ${survived} survived, ${invalid} stale patterns`)
+  if (measured) console.log(`kill rate: ${Math.round((killed / measured) * 100)}%`)
+  if (survivors.length) {
+    console.log('\nsurviving mutants (each is a hole in the suite, not a passing test):')
+    survivors.forEach(m => console.log(`  - ${m.group}: ${m.note}`))
+  }
+  process.exit(survived > 0 ? 1 : 0)
+} finally {
+  rmSync(work, { recursive: true, force: true })
+}

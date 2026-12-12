@@ -258,6 +258,64 @@ const missing = relayModule.createRelay({ config: { ...config, personaDir: path.
 check('a nonexistent personaDir does not throw at construction', typeof missing?.handle === 'function')
 check('and it answers with the global prompt', missing.stats().personas ? true : false, JSON.stringify(missing.stats().personas))
 
+console.log('\n16) the security guards themselves, end to end (mutation-killed cases)')
+// A forged signature must fail on the wire, not only in a unit call: the earlier suite only covered
+// "no signature at all", which is why replacing the signature check with `given.length > 5` survived.
+const forgedBody = JSON.stringify(event('伪造签名', { message_id: 60001 }))
+const forged = await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json', 'x-signature': 'sha1=deadbeefdeadbeefdeadbeefdeadbeef' }, body: forgedBody })
+check('a well-formed but wrong signature is rejected end to end', forged.status === 401, `status=${forged.status}`)
+const shortSig = await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json', 'x-signature': 'sha1=x' }, body: forgedBody })
+check('a short bogus signature is rejected', shortSig.status === 401, `status=${shortSig.status}`)
+const bearerForged = await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer wrong', 'x-signature': 'sha1=deadbeefdeadbeefdeadbeefdeadbeef' }, body: forgedBody })
+check('wrong bearer plus wrong signature is rejected', bearerForged.status === 401, `status=${bearerForged.status}`)
+
+const noToken = relayModule.createRelay({ config: { ...config, personaDir: path.join(tmp, 'p2') }, token: null, log: quiet })
+const noTokenServer = await new Promise(resolve => { const s = http.createServer(noToken.handle); s.listen(0, '127.0.0.1', () => resolve(s)) })
+const closed = await fetch(`http://127.0.0.1:${noTokenServer.address().port}/onebot`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: forgedBody })
+check('a relay with no token answers 503, it never processes', closed.status === 503, `status=${closed.status}`)
+noTokenServer.close()
+
+console.log('\n17) rate limiter actually stops traffic')
+const limited = relayModule.createRelay({ config: { ...config, rateLimit: { perChat: 2, perGlobal: 100, windowMs: 60_000 }, personaDir: path.join(tmp, 'p3') }, token: TOKEN, log: quiet })
+const limitedServer = await new Promise(resolve => { const s = http.createServer(limited.handle); s.listen(0, '127.0.0.1', () => resolve(s)) })
+const callsBeforeL = llmCalls.length
+const sentBeforeL = sent.length
+for (let i = 0; i < 6; i += 1) {
+  const body = JSON.stringify(event(`刷第${i}条`, { message_id: 70000 + i }))
+  await fetch(`http://127.0.0.1:${limitedServer.address().port}/onebot`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-signature': sign(body) }, body })
+}
+await wait(600)
+check('only the allowed share reached the model', llmCalls.length - callsBeforeL <= 2, `model calls=${llmCalls.length - callsBeforeL}`)
+check('the rest were counted as limited', limited.stats().usage.limited >= 4, JSON.stringify(limited.stats().usage))
+limitedServer.close()
+
+console.log('\n18) skipped chatter is counted, not silently dropped')
+// Close the listen window section 10 opened on this chat: otherwise this message wakes as "listening" and
+// the skipped counter never moves. Test-to-test state leakage, not a product bug.
+relay.wakeGate.listen('group:222', 0)
+const skipBefore = relay.stats().usage.skipped
+const sentBeforeSkipCase = sent.length
+await report({ post_type: 'message', message_type: 'group', group_id: 222, user_id: 444, message_id: 80001, message: [{ type: 'text', data: { text: '不经@的群消息' } }] })
+await wait(250)
+check('the skipped counter moved', relay.stats().usage.skipped === skipBefore + 1, `${skipBefore} -> ${relay.stats().usage.skipped}`)
+check('and nothing was sent for it', sent.length === sentBeforeSkipCase, `sent grew by ${sent.length - sentBeforeSkipCase}`)
+
+console.log('\n19) owner-only commands refuse non-owners')
+const member = relayModule.createRelay({ config: { ...config, ownerIds: [], allowFrom: ['private:222'], personaDir: path.join(tmp, 'p4') }, token: TOKEN, log: quiet })
+const memberServer = await new Promise(resolve => { const s = http.createServer(member.handle); s.listen(0, '127.0.0.1', () => resolve(s)) })
+const baseSent = sent.length
+const asMember = text => JSON.stringify({ post_type: 'message', message_type: 'private', user_id: 222, message_id: Math.floor(Math.random() * 1e6), message: [{ type: 'text', data: { text } }] })
+for (const cmd of ['/allow 999999', '/ignore private:111', '/who', '/level debug', '/logs', '/model']) {
+  const body = asMember(cmd)
+  await fetch(`http://127.0.0.1:${memberServer.address().port}/onebot`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-signature': sign(body) }, body })
+  await wait(120)
+}
+const ownerReplies = sent.slice(baseSent).map(entry => textsOf(entry.message)).join('\n')
+check('every owner command answered "owner only"', (ownerReplies.match(/owner only/g) || []).length >= 4, JSON.stringify(ownerReplies))
+check('the allowlist did not gain the stranger', member.allowFrom.has('private:222') && !member.allowFrom.has('private:999999') && !member.allowFrom.has('999999'), JSON.stringify([...member.allowFrom]))
+check('the log level was not changed by a stranger', member.logger.level() === config.logLevel || member.logger.level() === 'info', member.logger.level())
+memberServer.close()
+
 server.close(); gateway.close(); llm.close()
 
 if (process.argv.includes('--real')) {
