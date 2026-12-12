@@ -37,8 +37,14 @@ await new Promise(resolve => gateway.listen(0, '127.0.0.1', resolve))
 
 // ---- scripted model server -----------------------------------------------------------------------
 let replies = []
+let modelsOffered = ['test-model']
 const llmCalls = []
 const llm = http.createServer((req, res) => {
+  // the catalogue route has no request body: parsing one here threw and hung the probe
+  if (req.method === 'GET' && req.url === '/v1/models') {
+    res.writeHead(200, { 'content-type': 'application/json' })
+    return res.end(JSON.stringify({ object: 'list', data: modelsOffered.map(id => ({ id, object: 'model' })) }))
+  }
   const chunks = []
   req.on('data', chunk => chunks.push(chunk))
   req.on('end', async () => {
@@ -406,6 +412,41 @@ check('a broken schedule store degrades instead of killing the relay', (() => {
   } catch { return false }
 })())
 schedRelay.scheduler.stop?.()
+
+console.log('\n22) the model name is verified against the endpoint, because a wrong one answers anyway')
+// model-x-ray measured this on a real local engine: asking for a model that does not exist returned HTTP 200
+// with a plausible answer. A typo in llm.model is therefore invisible unless something checks the catalogue.
+{
+  const logs = []
+  const probeRelay = relayModule.createRelay({
+    config: { ...config, personaDir: path.join(tmp, 'p-probe'), llm: { ...config.llm, baseURL: `http://127.0.0.1:${llm.address().port}/v1`, model: 'typo-model', apiKey: '', apiKeyEnv: '', retries: 0, timeoutMs: 5000 } },
+    token: TOKEN,
+    log: { log: m => logs.push(['log', m]), info: m => logs.push(['info', m]), warn: m => logs.push(['warn', m]), error: m => logs.push(['error', m]), debug: () => {}, level: () => 'info', levels: [], tail: () => [], setLevel () {} },
+  })
+  modelsOffered = ['test-model', 'other-model']
+  const missing = await probeRelay.probeModel()
+  check('a model the endpoint does not offer is reported missing', missing.verified === 'missing', JSON.stringify(missing))
+  check('and the relay says what is actually offered', logs.some(([, m]) => m.includes('not in the endpoint') && m.includes('test-model')), JSON.stringify(logs.map(l => l[1]).slice(-3)))
+  check('stats expose the verification state', probeRelay.stats().modelVerified === 'missing', probeRelay.stats().modelVerified)
+
+  const okRelay = relayModule.createRelay({
+    config: { ...config, personaDir: path.join(tmp, 'p-probe2'), llm: { ...config.llm, baseURL: `http://127.0.0.1:${llm.address().port}/v1`, model: 'test-model', apiKey: '', apiKeyEnv: '', retries: 0, timeoutMs: 5000 } },
+    token: TOKEN, log: quiet,
+  })
+  const listed = await okRelay.probeModel()
+  check('a listed model verifies', listed.verified === 'listed' && listed.offered === 2, JSON.stringify(listed))
+
+  modelsOffered = []
+  const unknown = await okRelay.probeModel()
+  check('an empty catalogue is unknown, not a failure', unknown.verified === 'unknown', JSON.stringify(unknown))
+
+  const offRelay = relayModule.createRelay({
+    config: { ...config, personaDir: path.join(tmp, 'p-probe3'), modelProbe: false, llm: { ...config.llm, baseURL: `http://127.0.0.1:${llm.address().port}/v1`, model: 'test-model', apiKey: '', apiKeyEnv: '', retries: 0 } },
+    token: TOKEN, log: quiet,
+  })
+  check('the probe is opt-out and reports disabled without touching the network', (await offRelay.probeModel()).verified === 'disabled', offRelay.stats().modelVerified)
+  modelsOffered = ['test-model']
+}
 
 server.close(); gateway.close(); llm.close()
 
