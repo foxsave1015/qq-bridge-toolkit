@@ -78,7 +78,6 @@ const config = {
   nicknames: ['小鱼'],
   requireMention: true,
   wakeProbability: 0,
-  maxReplyChars: 20,
   systemPrompt: 'PERSONA-SENTINEL: answer like a friend.',
   llm: { baseURL: llmUrl, model: 'test-model', apiKeyEnv: '', apiKey: '', reasoningEffort: 'none', maxTokens: 64, timeoutMs: 90000, retries: 2, retryDelayMs: 20 },
 }
@@ -196,7 +195,7 @@ check('no model call for unaddressed group chatter', llmCalls.length === callsBe
 check('it was still recorded in the buffer', relay.wakeGate.buffered('group:222').some(item => item.text === '闲聊不经我'), JSON.stringify(relay.wakeGate.buffered('group:222')))
 
 console.log('\n10) /listen opens a window and the buffer reaches the next prompt')
-check('/help is advertised', relay.help.some(line => line.startsWith('/help')))
+check('/help is advertised', relay.registry.helpLines().some(line => line.startsWith('/help')))
 await report({ post_type: 'message', message_type: 'group', group_id: 222, user_id: 111, message_id: 1002, message: [{ type: 'text', data: { text: '/listen 3' } }] })
 await settle(sent.length + 1)
 check('/listen answered without a model call', llmCalls.length === callsBefore2, `extra=${llmCalls.length - callsBefore2}`)
@@ -220,14 +219,15 @@ await wait(200)
 check('the bot ignores its own messages', llmCalls.length === selfBefore, `extra=${llmCalls.length - selfBefore}`)
 
 console.log('\n12) long answers are split, not truncated')
+const longText = '句子一二三。'.repeat(120)   // 720 chars, above the 600 per-message cap
 const beforeSplit = sent.length
-replies = [{ text: '一二三。四五六。七八九。十十一十二。甲乙丙。丁戊己。' }]
+replies = [{ text: longText }]
 await report({ post_type: 'message', message_type: 'private', user_id: 111, message_id: 3001, message: [{ type: 'text', data: { text: '长点' } }] })
-for (let i = 0; i < 40 && sent.length < beforeSplit + 2; i += 1) await wait(50)
-check(`reply split into ${sent.length - beforeSplit} messages at a 20 char cap`, sent.length > beforeSplit + 1, `sent ${sent.length - beforeSplit}`)
+for (let i = 0; i < 60 && sent.length < beforeSplit + 2; i += 1) await wait(50)
+check(`reply split into ${sent.length - beforeSplit} messages`, sent.length > beforeSplit + 1, `sent ${sent.length - beforeSplit}`)
 const rejoined = sent.slice(beforeSplit).map(entry => textsOf(entry.message)).join('')
-check('nothing lost across the split', rejoined.replace(/\s/g, '') === '一二三。四五六。七八九。十十一十二。甲乙丙。丁戊己。', JSON.stringify(rejoined))
-check('every chunk stays within the cap', sent.slice(beforeSplit).every(entry => textsOf(entry.message).length <= 20), sent.slice(beforeSplit).map(entry => textsOf(entry.message).length).join(','))
+check('nothing lost across the split', rejoined === longText, `len=${rejoined.length} expected=${longText.length}`)
+check('every chunk stays within the 600 char cap', sent.slice(beforeSplit).every(entry => textsOf(entry.message).length <= 600), sent.slice(beforeSplit).map(entry => textsOf(entry.message).length).join(','))
 check('each chunk is a plain text message in a private chat', sent.slice(beforeSplit).every(entry => typeof entry.message === 'string'), JSON.stringify(sent.slice(beforeSplit).map(e => typeof e.message)))
 
 console.log('\n13) pairing codes let a stranger in, once')
