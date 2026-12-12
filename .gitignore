@@ -47,3 +47,9 @@ dist/
 
 # Runtime data the gateway downloads (official QQ client for native mode).
 QQNT/
+
+# The Bilibili bundle now lives in its own repository (github.com/foxsave1015/bilibili-toolkit).
+# The directory stays on disk because the Harness profile links to this exact path,
+# but it is not tracked here and must not be edited from this repo.
+dsh-bilibili-toolkit/
+tests/bili_*.py
