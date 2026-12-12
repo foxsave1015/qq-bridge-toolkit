@@ -19,6 +19,7 @@ import { formatCapabilityNote, loadStickers, parseRichReply, stickerNames } from
 import { splitSegments } from './chunk.mjs'
 import { createWakeGate, createDebouncer, createRateLimiter } from './policy.mjs'
 import { createCommandRegistry, registerBuiltins } from './core/commands.mjs'
+import { createWatch, describeParts } from './core/watch.mjs'
 import { createLogger, attempt } from './core/log.mjs'
 import { assertAdapter, fitToCapabilities } from './core/bus.mjs'
 import { createOneBotAdapter } from './adapters/onebot11.mjs'
@@ -51,6 +52,8 @@ const DEFAULTS = {
   capabilityNote: true,
   preferPlainText: true,
   replyOnError: false,
+  // Console watcher: `--watch` or {"watch":{"enabled":true}} prints one line per stage.
+  watch: { enabled: false },
   logLevel: 'info',
   // Burst merging is off by default: answering each message separately is the predictable behaviour.
   // /debounce 1200 turns it on, which is what a group conversation usually wants.
@@ -143,7 +146,7 @@ export function segmentsToParts (segments) {
  * ignores every sender, media is restricted to the configured roots, and unmentioned group chatter is
  * recorded rather than answered.
  */
-export function createRelay ({ config = loadConfig(), token = readToken(config), log, adapter } = {}) {
+export function createRelay ({ config = loadConfig(), token = readToken(config), log, adapter, watchSink } = {}) {
   const logger = log instanceof Object && typeof log.level === 'function' ? log : createLogger({ level: config.logLevel, sink: log ?? console })
 
   const activeAdapter = assertAdapter(adapter ?? createOneBotAdapter({
@@ -178,6 +181,9 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
   const router = createRouter(config.routes, { defaultLlm: config.llm, log: logger })
   for (const problem of router.validate()) logger.warn(`relay: route config: ${problem}`)
 
+  // The sink is injected rather than swapped after construction: reassigning relay.watch would leave the
+  // closure using the original watcher, and the caller would see nothing (a mistake already made once here).
+  const watch = createWatch({ enabled: Boolean(config.watch?.enabled), show: config.watch?.stages, sink: watchSink })
   const wakeGate = createWakeGate(
     { selfUin: config.selfUin, nicknames: config.nicknames, requireMention: config.requireMention, atOnlyInGroup: config.atOnlyInGroup, wakeProbability: config.wakeProbability, listenDefaultMinutes: config.listenDefaultMinutes },
     { log: logger },
@@ -247,6 +253,7 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
       const result = await attempt(`send via ${activeAdapter.name}`, logger, () => activeAdapter.send(inbound, segmentsToParts(chunk)), { refSeed: inbound.chatKey })
       if (!result.ok) throw result.error
       sent += 1
+      watch.outbound({ chat: inbound.chatKey, msg: inbound.id, parts: describeParts(segmentsToParts(chunk)) })
     }
     if (sent > 1) logger.info(`relay: reply split into ${sent} messages`)
     return sent
@@ -280,6 +287,7 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
     const attempts = routed.length ? routed : [shape(config.llm)]
 
     const started = Date.now()
+    watch.model({ chat: inbound.chatKey, msg: inbound.id, profile: describeEndpoint(attempts[0]?.llm ?? config.llm), stage: 'start' })
     let completion = null
     for (const [index, llm] of attempts.entries()) {
       const result = await attempt(`model ${llm.model}`, logger, () => chatCompletion(llm, messages, { log: logger }), { refSeed: `${inbound.chatKey}|${index}` })
@@ -294,6 +302,7 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
       return
     }
     const latency = Date.now() - started
+    watch.model({ chat: inbound.chatKey, ms: latency, in: completion.usage?.prompt_tokens ?? '?', out: completion.usage?.completion_tokens ?? '?', chars: completion.text.length })
     limiter.noteSuccess(inbound.chatKey)
     state.usage.calls += 1
     state.usage.promptTokens += completion.usage?.prompt_tokens ?? 0
@@ -353,13 +362,16 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
     // the same chat silently gets two identities.
     inbound.chatKey = chatKey
     if (!inbound.text) return
+    watch.inbound({ chat: chatKey, from: inbound.sender.id, msg: inbound.id, chars: inbound.text.length, at: inbound.atMe ? 1 : 0, media: (inbound.segments ?? []).filter(s => s?.type && s.type !== 'text').length })
 
     const matched = registry.match(inbound.text)
     if (!allowFrom.has(chatKey) && !(matched?.entry && matched.entry.permission === 'anyone')) {
       logger.info(`relay: ignored message from ${chatKey} (not in allowFrom)`)
+      watch.ignored({ chat: chatKey, reason: 'not-allowlisted' })
       return
     }
     if (matched) {
+      watch.command({ chat: chatKey, command: matched.name ?? '' })
       queue = queue.then(async () => {
         const result = await commands.run(inbound, chatKey)
         if (result?.reply) await outbound(inbound, [{ type: 'text', data: { text: result.reply } }])
@@ -370,7 +382,10 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
     const decision = wakeGate.decide(inbound, { text: inbound.text, senderKey: chatKey })
     if (!decision.wake) {
       state.usage.skipped += 1
-      if (decision.reason !== 'duplicate' && decision.reason !== 'self') logger.info(`relay: ${chatKey} not woken (${decision.reason}), recorded instead`)
+      if (decision.reason !== 'duplicate' && decision.reason !== 'self') {
+        logger.info(`relay: ${chatKey} not woken (${decision.reason}), recorded instead`)
+        watch.notWoken({ chat: chatKey, reason: decision.reason, buffered: wakeGate.buffered(chatKey).length })
+      }
       return
     }
     const allowance = limiter.check(chatKey)
@@ -401,6 +416,7 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
     limiter,
     debouncer,
     registry,
+    watch,
     allowFrom,
     state,
     debounceWindow: () => debounceMs,
@@ -447,6 +463,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToP
     process.exit(0)
   }
   const relay = createRelay({ config })
+  if (process.argv.includes('--watch')) relay.watch.setEnabled(true)
   if (!relay.ready) console.warn('relay: starting without a token; inbound requests will get 503')
   await startServer(relay)
 }
