@@ -20,7 +20,7 @@ Everything here is local-first: the model endpoint, the transcripts, and the tok
 
 | Piece | State |
 |---|---|
-| `qq-bot/qq_relay.mjs` — DSH-free relay | working; 1044 offline Node checks across 13 suites in this repository, plus 250 Python tests in the separate [bilibili-toolkit](https://github.com/foxsave1015/bilibili-toolkit) — and at start-up it verifies `llm.model` against the endpoint's `/models` catalogue (`modelProbe`, default on), because probing the local engine found that an unknown model returns HTTP 200 with a fabricated answer |
+| `qq-bot/qq_relay.mjs` — DSH-free relay | working; 1053 offline Node checks across 14 suites in this repository, plus 250 Python tests in the separate [bilibili-toolkit](https://github.com/foxsave1015/bilibili-toolkit) — and at start-up it verifies `llm.model` against the endpoint's `/models` catalogue (`modelProbe`, default on), because probing the local engine found that an unknown model returns HTTP 200 with a fabricated answer |
 | rich replies (image / sticker / quote / mention / voice / video / file) | works; confined by a media-root whitelist, 36 parser checks |
 | platform adapter layer | works; `qq-bot/core/bus.mjs` defines the contract and enforces declared capabilities. `config.platform` selects the adapter — onebot11 (QQ webhook), satori (QQ official bot, WebSocket), telegram (webhook **or** long-poll, which the relay now drives on an interval and can stop). An unknown platform name is a start-up error that lists the valid ones. Telegram has 181 offline checks; it has **never round-tripped to the real Bot API** here, so those are contract evidence, not service evidence |
 | per-chat personas, model routing, long-term memory, scheduler | implemented, covered offline, and **called by the relay** (personas 64, routes 44, memory 115, schedule 174); every message the relay answers runs through the wake gate and the limiter |
@@ -106,7 +106,7 @@ cp qq-bot/relay.config.example.json qq-bot/relay.config.json   # then edit
 # 3. start both halves
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/qq-stack.ps1 start
 
-# 4. give the gateway and the relay one shared token (reads ONEBOT_TOKEN / $DSH_HOME/.env, never prints it)
+# 4. give the gateway and the relay one shared token (reads ONEBOT_TOKEN / the .env candidate list, never prints it)
 node scripts/set-ob11-token.mjs
 
 # 5. log a QQ account in at http://127.0.0.1:3080  <- requires a signing-service Auth Token
@@ -140,7 +140,7 @@ bounded buffer and handed to the model on the next wake, so the bot still knows 
 | File | Purpose |
 |---|---|
 | `qq-bot/relay.config.json` | listen host/port, gateway URL, `allowFrom`, model endpoint and id, `systemPrompt`, reply cap. Gitignored; keep the example committed. |
-| `ONEBOT_TOKEN` (env) or `$DSH_HOME/.env` | the shared secret. It is both the bearer value the relay sends and the HMAC-SHA1 key the gateway signs webhook bodies with. Never put it in a config file that gets committed. |
+| `ONEBOT_TOKEN` (env) or a `.env` file | the shared secret. Looked up in this order: `QQ_TOOLKIT_ENV`, `envFile` from the config, `qq-bot/.env`, `~/.env`, `~/.dsh/.env` — so an install without the DSH framework needs nothing but one of the first three. It is both the bearer value the relay sends and the HMAC-SHA1 key the gateway signs webhook bodies with. Never put it in a config file that gets committed. |
 | `vendor/llbot/bin/llbot/data/instances/default/plugins.json` | the gateway side, written by `scripts/set-ob11-token.mjs`. |
 
 Two inbound auth forms are accepted, because real gateways differ: `Authorization: Bearer <token>`, and

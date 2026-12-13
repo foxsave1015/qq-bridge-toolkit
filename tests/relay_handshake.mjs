@@ -8,18 +8,19 @@
 // because no QQ account is logged in yet - that failure is the correct end state today.
 import { createHmac } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-
-const ENV_FILE = path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), '.env')
+import { envFileCandidates } from '../qq-bot/qq_relay.mjs'
 
 function token () {
   if (process.env.ONEBOT_TOKEN) return process.env.ONEBOT_TOKEN
-  for (const line of readFileSync(ENV_FILE, 'utf8').split(/\r?\n/)) {
-    const match = /^ONEBOT_TOKEN=(.*)$/.exec(line.trim())
-    if (match?.[1]) return match[1]
+  for (const file of envFileCandidates()) {
+    let text
+    try { text = readFileSync(file, 'utf8') } catch { continue }
+    for (const line of text.split(/\r?\n/)) {
+      const match = /^ONEBOT_TOKEN=(.*)$/.exec(line.trim())
+      if (match?.[1]) return match[1]
+    }
   }
-  throw new Error('ONEBOT_TOKEN unavailable (set it in the environment or in ' + ENV_FILE + ')')
+  throw new Error('ONEBOT_TOKEN unavailable (set it in the environment or in one of: ' + envFileCandidates().join(', ') + ')')
 }
 
 const secret = token()

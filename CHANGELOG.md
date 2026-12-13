@@ -4,6 +4,19 @@ All notable changes to this repository. Dates are ISO 8601. The bridge follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and semantic versioning; the relay is versioned
 alongside it because the two share one test suite.
 
+## [1.7.2] - 2026-12-13
+
+### Changed
+- **Token lookup stopped assuming the DSH framework.** The relay, the simulator, the handshake test and
+  `scripts/set-ob11-token.mjs` now share one candidate list: `QQ_TOOLKIT_ENV`, then `relay.config.json`'s
+  `envFile`, then `qq-bot/.env`, `~/.env`, and `~/.dsh/.env` last. A machine with no `.dsh` directory can
+  start the relay without touching a single path, which is what "standalone relay" always claimed but never
+  delivered.
+
+### Added
+- `tests/env_location_test.mjs` — 9 checks pinning candidate order, explicit-pin priority, and that a
+  missing file is skipped rather than fatal. Suite total moves to 1053 across 14.
+
 ## [1.7.1] - 2026-12-13
 
 ### Fixed

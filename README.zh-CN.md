@@ -18,7 +18,7 @@ QQ 账号  <->  任意 OneBot 11 网关  <->  qq-bot/qq_relay.mjs  <->  任意 O
 
 | 部件 | 状态 |
 |---|---|
-| `qq-bot/qq_relay.mjs` — 不依赖 Harness 的 relay | 可用；本仓库 13 个套件共 **1044 项离线检查**（脚本化模型服务 + 模拟网关），另有变异测试与断言强度审计，真实本地模型实测往返约 0.5 s |
+| `qq-bot/qq_relay.mjs` — 不依赖 Harness 的 relay | 可用；本仓库 14 个套件共 **1053 项离线检查**（脚本化模型服务 + 模拟网关），另有变异测试与断言强度审计，真实本地模型实测往返约 0.5 s |
 | `dsh-onebot-bridge/` — Harness 插件 | 可用；`.bridge-test/harness.mjs` **48 项全过**，路由在运行中的 Harness 上确认过 |
 | 网关接线（LuckyLilliaBot v9.0.13） | 已安装并配置；事件签名是对照网关自己的源码验证的 |
 | **真实 QQ 账号的端到端** | **未打通**：任何受支持网关登录个人 QQ 都需要签名服务的 Auth Token，那是我们无法从本机获取的外部账号 |
@@ -105,7 +105,7 @@ cp qq-bot/relay.config.example.json qq-bot/relay.config.json   # 然后编辑
 # 3. 启动两侧
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/qq-stack.ps1 start
 
-# 4. 给网关和 relay 同一个 token（读 ONEBOT_TOKEN / $DSH_HOME/.env，绝不打印值）
+# 4. 给网关和 relay 同一个 token（读 ONEBOT_TOKEN / .env 候选列表，绝不打印值）
 node scripts/set-ob11-token.mjs
 
 # 5. 在 http://127.0.0.1:3080 登录 QQ 账号   <- 需要签名服务 Auth Token
@@ -134,7 +134,7 @@ node scripts/set-ob11-token.mjs
 | 文件 | 用途 |
 |---|---|
 | `qq-bot/relay.config.json` | 监听地址/端口、网关 URL、`allowFrom`、模型端点与 id、`systemPrompt`、回复长度上限。已 gitignore，仓库里只保留 example。 |
-| `ONEBOT_TOKEN`（环境变量）或 `$DSH_HOME/.env` | 那个共享密钥。它既是 relay 发出的 bearer 值，也是网关给 webhook 体做 HMAC-SHA1 时用的 key。绝不要放进会被提交的配置文件。 |
+| `ONEBOT_TOKEN`（环境变量）或某个 `.env` 文件 | 那个共享密钥。按这个顺序找：`QQ_TOOLKIT_ENV`、配置里的 `envFile`、`qq-bot/.env`、`~/.env`、`~/.dsh/.env`——没装 DSH 框架的机器用前三条里任意一条就行。它既是 relay 发出的 bearer 值，也是网关给 webhook 体做 HMAC-SHA1 时用的 key。绝不要放进会被提交的配置文件。 |
 | `vendor/llbot/bin/llbot/data/instances/default/plugins.json` | 网关侧，由 `scripts/set-ob11-token.mjs` 写入。 |
 
 入站接受两种鉴权形式，因为真实网关做法不同：`Authorization: Bearer <token>`，以及
