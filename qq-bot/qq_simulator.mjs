@@ -1,40 +1,42 @@
 // Local QQ stand-in for the OneBot bridge: no QQ account, no third-party client.
 // It plays the part of NapCat/Lagrange — you type a "chat message", it posts a real OneBot 11
-// event into the Harness bridge, and it prints whatever the agent sends back through send_msg.
+// event into whichever endpoint listens on the port you pass, and it prints whatever comes back
+// through send_msg.
 //
-//   node qq-bot/qq_simulator.mjs <harness-port> [group]
+//   node qq-bot/qq_simulator.mjs <port> [group]
 //
-// <harness-port> is the port in this app's URL (it changes each launch unless you pin it).
-// The bearer token is read from $DSH_HOME/.env and never printed.
+// <port> is wherever your bridge/relay listens (the relay defaults to 3200; a Harness plugin route
+// uses its own session port). The bearer token is read with the same candidate list the relay
+// uses, and never printed.
 import http from 'node:http'
 import { readFileSync } from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { createInterface } from 'node:readline'
+import { envFileCandidates } from './qq_relay.mjs'
 
 const SIM_PORT = 3100
 const harnessPort = Number(process.argv[2])
 if (!Number.isInteger(harnessPort) || harnessPort < 1) {
-  console.error('usage: node qq_simulator.mjs <harness-port> [group]')
+  console.error('usage: node qq_simulator.mjs <port> [group]')
   process.exit(2)
 }
 const asGroup = process.argv.slice(3).length > 0
 
 function readToken () {
   // Derived, never hard-coded: a committed file must not name a user or a drive.
-  const envPath = path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), '.env')
-  try {
-    for (const line of readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+  for (const file of envFileCandidates()) {
+    let text
+    try { text = readFileSync(file, 'utf8') } catch { continue }
+    for (const line of text.split(/\r?\n/)) {
       const match = /^ONEBOT_TOKEN=(.*)$/.exec(line.trim())
       if (match?.[1]) return match[1]
     }
-  } catch { /* fall through */ }
+  }
   return null
 }
 
 const token = readToken()
 if (!token) {
-  console.error('ONEBOT_TOKEN was not found in $DSH_HOME/.env — the bridge would answer 503.')
+  console.error('ONEBOT_TOKEN was not found in the environment nor any candidate .env — the bridge would answer 503.')
   process.exit(2)
 }
 console.log('token read from .env (value not printed), length ' + token.length)

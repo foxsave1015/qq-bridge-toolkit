@@ -3,28 +3,29 @@
 //   node scripts/set-ob11-token.mjs            # apply
 //   node scripts/set-ob11-token.mjs --show     # show what would be written, token masked
 //
-// It reads the token from $ONEBOT_TOKEN, else from $DSH_HOME/.env (default ~/.dsh/.env), and writes two
-// onebot11 connections into LuckyLilliaBot's instance config: an HTTP server the relay calls, and an
-// HTTP POST webhook that reports into the relay. The relay side is read from qq-bot/relay.config.json so
-// the two cannot drift apart.
+// It reads the token from $ONEBOT_TOKEN, else walks the same .env candidate list the relay uses, and
+// writes two onebot11 connections into LuckyLilliaBot's instance config: an HTTP server the relay
+// calls, and an HTTP POST webhook that reports into the relay. The relay side is read from
+// qq-bot/relay.config.json so the two cannot drift apart.
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { envFileCandidates } from '../qq-bot/qq_relay.mjs'
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PLUGINS = path.join(ROOT, 'vendor', 'llbot', 'bin', 'llbot', 'data', 'instances', 'default', 'plugins.json')
 const RELAY_CONFIG = path.join(ROOT, 'qq-bot', 'relay.config.json')
-const ENV_FILE = path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), '.env')
 
 function token () {
   if (process.env.ONEBOT_TOKEN) return process.env.ONEBOT_TOKEN
-  if (!existsSync(ENV_FILE)) throw new Error(`no ONEBOT_TOKEN in the environment and no ${ENV_FILE}`)
-  for (const line of readFileSync(ENV_FILE, 'utf8').split(/\r?\n/)) {
-    const match = /^ONEBOT_TOKEN=(.*)$/.exec(line.trim())
-    if (match?.[1]) return match[1]
+  for (const file of envFileCandidates()) {
+    if (!existsSync(file)) continue
+    for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
+      const match = /^ONEBOT_TOKEN=(.*)$/.exec(line.trim())
+      if (match?.[1]) return match[1]
+    }
   }
-  throw new Error(`ONEBOT_TOKEN not present in ${ENV_FILE}`)
+  throw new Error(`ONEBOT_TOKEN not in the environment nor any candidate .env: ${envFileCandidates().join(', ')}`)
 }
 
 function relayEndpoint () {

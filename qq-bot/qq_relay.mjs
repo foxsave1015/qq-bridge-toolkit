@@ -33,7 +33,17 @@ import { describeImage, resolveVisionConfig, visionConfigured } from './core/vis
 import { createSpeech, resolveSpeechConfig } from './core/speech.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
-const DSH_HOME = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
+// A .env is a .env: no reason the secret store must live inside one particular tool's home directory.
+// Candidates are tried in order; the DSH location stays last so existing setups keep working untouched.
+export function envFileCandidates (config = {}) {
+  const list = []
+  if (process.env.QQ_TOOLKIT_ENV) list.push(process.env.QQ_TOOLKIT_ENV)
+  if (config.envFile) list.push(config.envFile)
+  list.push(path.join(HERE, '.env'))
+  list.push(path.join(os.homedir(), '.env'))
+  list.push(path.join(os.homedir(), '.dsh', '.env'))
+  return list
+}
 
 export const DEFAULTS = {
   platform: 'onebot11',
@@ -42,7 +52,8 @@ export const DEFAULTS = {
   inboundPath: '/onebot',
   onebotUrl: 'http://127.0.0.1:3000',
   tokenEnv: 'ONEBOT_TOKEN',
-  envFile: path.join(DSH_HOME, '.env'),
+  // null means "search the candidates in envFileCandidates". Set a path in relay.config.json to pin one.
+  envFile: null,
   allowFrom: [],
   ownerIds: [],
   maxBodyBytes: 65536,
@@ -127,12 +138,16 @@ export function loadConfig (dir = HERE) {
 export function readToken (config) {
   const fromEnv = process.env[config.tokenEnv]
   if (fromEnv) return fromEnv
-  try {
-    for (const line of readFileSync(config.envFile, 'utf8').split(/\r?\n/)) {
+  // Walk every candidate, first file that carries the variable wins. A missing file is not an error;
+  // returning null is, and start-up says so.
+  for (const file of envFileCandidates(config)) {
+    let text
+    try { text = readFileSync(file, 'utf8') } catch { continue }
+    for (const line of text.split(/\r?\n/)) {
       const match = new RegExp(`^${config.tokenEnv}=(.*)$`).exec(line.trim())
       if (match?.[1]) return match[1]
     }
-  } catch { /* no .env file: stay fail-closed */ }
+  }
   return null
 }
 
@@ -379,7 +394,7 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
     }),
   }
 
-  if (!token) logger.warn('relay: no token (set ' + config.tokenEnv + ' or add it to ' + config.envFile + '); inbound requests will be refused')
+  if (!token) logger.warn('relay: no token (set ' + config.tokenEnv + ' or add it to one of: ' + envFileCandidates(config).join(', ') + '); inbound requests will be refused')
   if (!allowFrom.size) logger.warn('relay: allowFrom is empty, every inbound message will be ignored (owners can /allow, strangers can /pair <CODE>)')
   if (!config.llm.model) logger.warn('relay: llm.model is empty; set it in relay.config.json')
   // Say it out loud once at start-up: a non-loopback endpoint means every chat leaves this machine.
