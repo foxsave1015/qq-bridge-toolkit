@@ -4,6 +4,31 @@ All notable changes to this repository. Dates are ISO 8601. The bridge follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and semantic versioning; the relay is versioned
 alongside it because the two share one test suite.
 
+## [1.7.1] - 2026-12-13
+
+### Fixed
+- **`npm test` on a clean clone died at the last suite.** `.bridge-test/index.js` imports
+  `@deepseek-ai/dsh-brand` and `@deepseek-ai/dsh-llm`; the stubs that satisfy those imports lived under
+  `.bridge-test/node_modules`, which is gitignored, and only a heredoc in the CI workflow created them. So a
+  fresh checkout printed 961 green assertions and then exited with `ERR_MODULE_NOT_FOUND`: CI was green while
+  the entry point the README tells you to run was broken.
+- The harness header comment claimed "the two DSH imports stubbed to their documented contract" in a file that
+  contained no stubs. The stubs are now in the harness, written before the plugin is imported, so the claim and
+  the code agree.
+
+### Added
+- CI proves the fix instead of implementing it: it deletes `.bridge-test/node_modules` and then runs the
+  harness, which has to materialize its own stubs.
+- `scripts/count-checks.mjs --remote` compares the **repository description** (About) against the measured
+  totals, in digits and in words, and CI runs it. The About text here said "1021 offline checks" for several
+  releases after that number stopped being true, and no checker could see it: every other check in this
+  repository reads files inside the tree, and the description is not a file in the tree.
+
+### Tests
+- 1044 checks across 13 suites, plus a harness assertion that the stubs exist after `ensureStubs()`.
+- Mutation kill rate 97% (36 of 37); 1 survivor, the equivalent Telegram guard
+  mutant named in `docs/quality.md`.
+
 ## [1.7.0] - 2026-12-13
 
 ### Fixed

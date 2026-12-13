@@ -1,14 +1,62 @@
 // End-to-end harness for the OneBot bridge: drives the shipped handler against a mock OneBot 11
-// HTTP server. Runs on a byte-identical copy of the plugin (hash printed by setup) with the two
-// DSH imports stubbed to their documented contract, because plain Node cannot load app.asar.
+// HTTP server. Runs on a byte-identical copy of the plugin (hash printed by setup); the two DSH
+// imports are satisfied by contract stubs that this file writes itself, because plain Node cannot
+// load app.asar and node_modules/ is gitignored.
 //
 //   node .bridge-test/harness.mjs
 import http from 'node:http'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { createHmac } from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
+
+// The plugin under test imports @deepseek-ai/dsh-brand and @deepseek-ai/dsh-llm. Neither is installable here:
+// they live inside the app bundle (app.asar), which plain Node cannot load. So the harness provides minimal
+// stubs that honour the documented contract, writes them itself, and does it before importing the plugin.
+//
+// Why this lives in the harness rather than in the CI workflow: on a clean clone `npm test` ran 961
+// assertions and then died with ERR_MODULE_NOT_FOUND, because the stubs lived in .bridge-test/node_modules
+// (gitignored) and only a bash heredoc in ci.yml created them. CI was green while the documented entry point
+// was broken. A header comment claimed "the two DSH imports stubbed to their documented contract" in a file
+// containing no stubs at all.
+const STUBS = {
+  '@deepseek-ai/dsh-brand': {
+    code: 'export function brandString (value) { return value }\n',
+    pkg: { name: '@local/dsh-brand', version: '0.0.0-stub', type: 'module', main: 'lib/index.js' },
+  },
+  '@deepseek-ai/dsh-llm': {
+    code: [
+      'let counter = 0',
+      'export function createUserMessage (input) {',
+      "  return { ...input, id: 'msg-' + (++counter), role: 'user' }",
+      '}',
+      'export function * expandAssistantStream (stream) {',
+      '  for (const chunk of stream || []) yield { chunk }',
+      '}',
+      '',
+    ].join('\n'),
+    pkg: { name: '@local/dsh-llm', version: '0.0.0-stub', type: 'module', main: 'lib/index.js' },
+  },
+}
+
+function ensureStubs () {
+  const root = path.join(HERE, 'node_modules')
+  const written = []
+  for (const [name, stub] of Object.entries(STUBS)) {
+    const dir = path.join(root, name)
+    const file = path.join(dir, 'lib', 'index.js')
+    if (existsSync(file)) continue
+    mkdirSync(path.dirname(file), { recursive: true })
+    writeFileSync(file, stub.code, 'utf8')
+    writeFileSync(path.join(dir, 'package.json'), JSON.stringify(stub.pkg) + '\n', 'utf8')
+    written.push(name)
+  }
+  if (written.length) console.log(`harness: wrote ${written.length} DSH contract stub(s): ${written.join(', ')}`)
+  return written
+}
+
 
 const TOKEN = 'test-token'
 process.env.ONEBOT_TOKEN = TOKEN
@@ -135,6 +183,20 @@ const config = {
   agentPreset: 'standard',
   maxReplyChars: 1000,
 }
+ensureStubs()
+{
+  const brandFile = path.join(HERE, 'node_modules', '@deepseek-ai', 'dsh-brand', 'lib', 'index.js')
+  const llmFile = path.join(HERE, 'node_modules', '@deepseek-ai', 'dsh-llm', 'lib', 'index.js')
+  check('the harness materialized its own DSH contract stubs', existsSync(brandFile) && existsSync(llmFile), 'stub files missing')
+  const stub = await import(pathToFileURL(llmFile).href)
+  const first = stub.createUserMessage({ content: 'a' })
+  const second = stub.createUserMessage({ content: 'b' })
+  check('the dsh-llm stub honours the documented contract (id and role)', Boolean(first.id) && first.role === 'user', JSON.stringify(first))
+  check('the stub assigns a distinct id per message', first.id !== second.id, `${first.id} vs ${second.id}`)
+  const brand = await import(pathToFileURL(brandFile).href)
+  check('the dsh-brand stub passes its input through as documented', brand.brandString('x') === 'x', typeof brand.brandString)
+}
+
 const plugin = await import(pathToFileURL(path.join(HERE, 'index.js')).href)
 plugin.apply(ctx, config)
 

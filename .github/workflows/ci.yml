@@ -72,30 +72,12 @@ jobs:
       - name: Bridge harness (offline, mock gateway)
         shell: bash
         run: |
-          # The harness drives .bridge-test/index.js, which imports @deepseek-ai/dsh-brand and
-          # @deepseek-ai/dsh-llm. Those two resolve to one-line test stubs under .bridge-test/node_modules,
-          # and node_modules/ is gitignored, so a clean checkout has to materialize them. The stubs mirror the
-          # documented contract only; they are not the real packages and never ship to users.
-          if [ ! -f .bridge-test/node_modules/@deepseek-ai/dsh-brand/lib/index.js ]; then
-            mkdir -p .bridge-test/node_modules/@deepseek-ai/dsh-brand/lib \
-                     .bridge-test/node_modules/@deepseek-ai/dsh-llm/lib
-            printf '%s\n' 'export function brandString (value) { return value }' \
-              > .bridge-test/node_modules/@deepseek-ai/dsh-brand/lib/index.js
-            printf '%s\n' \
-              'let counter = 0' \
-              'export function createUserMessage (input) {' \
-              "  return { ...input, id: 'msg-' + (++counter), role: 'user' }" \
-              '}' \
-              'export function * expandAssistantStream (stream) {' \
-              '  for (const chunk of stream || []) yield { chunk }' \
-              '}' \
-              > .bridge-test/node_modules/@deepseek-ai/dsh-llm/lib/index.js
-            printf '%s\n' '{"name":"@local/dsh-brand","version":"0.0.0-stub","type":"module","main":"lib/index.js"}' \
-              > .bridge-test/node_modules/@deepseek-ai/dsh-brand/package.json
-            printf '%s\n' '{"name":"@local/dsh-llm","version":"0.0.0-stub","type":"module","main":"lib/index.js"}' \
-              > .bridge-test/node_modules/@deepseek-ai/dsh-llm/package.json
-          fi
+          # The stubs for the two DSH imports are written by .bridge-test/harness.mjs itself. CI deliberately
+          # deletes node_modules first: a clean checkout used to print 961 green assertions and then die with
+          # ERR_MODULE_NOT_FOUND, because only this workflow created the stubs and nothing else could.
+          rm -rf .bridge-test/node_modules
           node .bridge-test/harness.mjs
+          ls .bridge-test/node_modules/@deepseek-ai
 
       - name: Outbound segment parser (offline, no model)
         shell: bash
@@ -137,6 +119,12 @@ jobs:
       - name: Check that documented totals match measured totals
         shell: bash
         run: node scripts/count-checks.mjs
+
+      - name: Check that the repository description matches the measurements
+        shell: bash
+        run: node scripts/count-checks.mjs --remote
+        # Unauthenticated GET on a public repository: no secret. Best-effort by nature - the script sends
+        # no-cache and retries once, because a control run once read a stale description and passed a lie.
         # A green badge plus a wrong number is worse than no badge: this step re-runs every suite and fails if any
         # document overstates coverage. It runs last on purpose - when a suite is broken, the suite step should be
         # the one that says so, not a mismatched total three steps later. That ordering is what turned a Node 20

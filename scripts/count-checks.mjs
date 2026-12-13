@@ -108,6 +108,10 @@ if (NOT_RUN.length) console.log(`\nnot executed by this script or CI: ${NOT_RUN.
 // separately. The kill-rate sentence in docs/quality.md is checked the same way as the totals: it must match
 // a live run of scripts/mutation-test.mjs, because it was quoted at 90% long after the real number was 96%.
 const quality = path.join(ROOT, 'docs', 'quality.md')
+// hoisted: the description check below needs these numbers, and a const inside the block was invisible to it
+let mutationApplied = null
+let mutationKilled = null
+let mutationRate = null
 if (existsSync(quality)) {
   const mutation = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'mutation-test.mjs')], { encoding: 'utf8', timeout: 600_000 })
   const line = (mutation.stdout.match(/mutants: (\d+) applied, (\d+) killed, (\d+) survived, (\d+) stale patterns/) ?? [])[0]
@@ -115,6 +119,9 @@ if (existsSync(quality)) {
   const killed = Number((line?.match(/(\d+) killed/) ?? [])[1])
   const survivors = Number((line?.match(/(\d+) survived/) ?? [])[1])
   const rate = applied ? Math.round((killed / applied) * 100) : 0
+  mutationApplied = applied
+  mutationKilled = killed
+  mutationRate = rate
   console.log(`mutation: ${applied} applied, ${killed} killed, ${survivors} survived (${rate}%)`)
   const doc = readFileSync(quality, 'utf8')
   const docLine = doc.match(/(\d+) mutants applied, (\d+) killed, (\d+) survived \((\d+)% kill rate\)/)
@@ -125,6 +132,46 @@ if (existsSync(quality)) {
   const readme = readFileSync(path.join(ROOT, 'README.md'), 'utf8')
   const readmeRate = Number((readme.match(/kill rate is \*\*(\d+)%/) ?? [])[1])
   if (readmeRate && readmeRate !== rate) problems.push(`README.md quotes a ${readmeRate}% kill rate; the measured rate is ${rate}%`)
+}
+
+// The About text on GitHub is a claim like any other. It lives on the server, so nothing in this repository
+// has ever compared it to a measurement - which is how "1021 offline checks" sat in the description for
+// several releases after the suites had moved past it. Opt in with --remote (network) and CI runs it.
+if (process.argv.includes('--remote')) {
+  const WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20 }
+  const asNumber = token => (/^\d+$/.test(token) ? Number(token) : WORDS[String(token).toLowerCase()])
+  let repo = null
+  // try/catch wraps only the network read: a bug in the comparison below must not be reported as "could not
+  // read the description", which is how a ReferenceError in this very block once masqueraded as a transport
+  // failure and sent me looking at GitHub instead of at my own code
+  try {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const response = await fetch(`https://api.github.com/repos/foxsave1015/qq-bridge-toolkit?cb=${Date.now()}`, {
+        headers: { accept: 'application/vnd.github+json', 'user-agent': 'qq-bridge-toolkit', 'cache-control': 'no-cache' },
+        signal: AbortSignal.timeout(15_000),
+      })
+      repo = await response.json().catch(() => null)
+      if (String(repo?.description ?? '')) break
+      await new Promise(resolve => setTimeout(resolve, 1500))
+    }
+  } catch (error) {
+    problems.push(`--remote could not read the repository description: ${error.message}`)
+  }
+  if (repo) {
+    const description = String(repo?.description ?? '')
+    if (!description) problems.push('--remote asked for the repository description and got none')
+    for (const match of description.matchAll(/(\d+|[a-z]+)\s+offline\s+(?:Node\s+)?checks/gi)) {
+      const value = asNumber(match[1])
+      if (value !== total) problems.push(`the repository description claims ${match[1]} offline checks; this repository measures ${total}`)
+    }
+    if (mutationApplied !== null) {
+      for (const match of description.matchAll(/(\d+)\s+mutants/gi)) {
+        const value = Number(match[1])
+        if (value !== mutationApplied) problems.push(`the repository description claims ${match[1]} mutants; the table applies ${mutationApplied}`)
+      }
+    }
+    console.log(`remote: description claims checked against ${total} checks and ${mutationApplied ?? 'unmeasured'} mutants`)
+  }
 }
 
 if (problems.length) {
