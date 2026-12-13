@@ -106,7 +106,7 @@ cp qq-bot/relay.config.example.json qq-bot/relay.config.json   # then edit
 # 3. start both halves
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/qq-stack.ps1 start
 
-# 4. give the gateway and the relay one shared token (reads ONEBOT_TOKEN / $DSH_HOME/.env, never prints it)
+# 4. give the gateway and the relay one shared token (reads ONEBOT_TOKEN / the .env candidate list, never prints it)
 node scripts/set-ob11-token.mjs
 
 # 5. log a QQ account in at http://127.0.0.1:3080  <- requires a signing-service Auth Token
@@ -140,7 +140,7 @@ bounded buffer and handed to the model on the next wake, so the bot still knows 
 | File | Purpose |
 |---|---|
 | `qq-bot/relay.config.json` | listen host/port, gateway URL, `allowFrom`, model endpoint and id, `systemPrompt`, reply cap. Gitignored; keep the example committed. |
-| `ONEBOT_TOKEN` (env) or `$DSH_HOME/.env` | the shared secret. It is both the bearer value the relay sends and the HMAC-SHA1 key the gateway signs webhook bodies with. Never put it in a config file that gets committed. |
+| `ONEBOT_TOKEN` (env) or a `.env` file | the shared secret. Looked up in this order: `QQ_TOOLKIT_ENV`, `envFile` from the config, `qq-bot/.env`, `~/.env`, `~/.dsh/.env` — so an install without the DSH framework needs nothing but one of the first three. It is both the bearer value the relay sends and the HMAC-SHA1 key the gateway signs webhook bodies with. Never put it in a config file that gets committed. |
 | `vendor/llbot/bin/llbot/data/instances/default/plugins.json` | the gateway side, written by `scripts/set-ob11-token.mjs`. |
 
 Two inbound auth forms are accepted, because real gateways differ: `Authorization: Bearer <token>`, and
