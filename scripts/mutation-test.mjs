@@ -54,6 +54,7 @@ const MUTATIONS = [
   { group: 'satori', file: 'qq-bot/adapters/satori.mjs', find: 'if (!channel || !sender) return null', replace: 'if (false) return null', note: 'address-less events accepted' },
   { group: 'satori', file: 'qq-bot/adapters/satori.mjs', find: 'case \'quote\': onRefused(new Error(\'satori: quoting is not declared as supported by this adapter\')); break', replace: 'case \'quote\': out.push({ type: \'quote\', data: { id: part.id } }); break', note: 'an undeclared capability starts being sent' },
   { group: 'satori', file: 'qq-bot/adapters/satori.mjs', find: '...(key ? { authorization: `Bearer ${key}` } : {})', replace: '', note: 'bearer auth dropped from satori calls' },
+  { group: 'policy', file: 'qq-bot/policy.mjs', find: 'const delay = Math.max(0, Math.min(windowMs, sinceFirst))', replace: 'const delay = windowMs', note: 'the maxWait deadline is ignored when scheduling' },
   { group: 'personas', file: 'qq-bot/core/personas.mjs', find: 'if (!isPersonaName(name))', replace: 'if (false)', note: 'persona name validation removed' },
   { group: 'gateway', file: 'scripts/gateway-dialect.mjs', find: "if (vendor.match.test(value)) return key", replace: "if (true) return key", note: 'the first vendor always matches, so every gateway is named something' },
   { group: 'gateway', file: 'scripts/gateway-dialect.mjs', find: "match: /^(lonebot|llonebot|luckylillia|llbot)/i", replace: "match: /^llbot/i", note: 'the legacy LLOneBot marker stops matching the gateway that still sends it' },
