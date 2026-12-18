@@ -18,7 +18,7 @@ QQ 账号  <->  任意 OneBot 11 网关  <->  qq-bot/qq_relay.mjs  <->  任意 O
 
 | 部件 | 状态 |
 |---|---|
-| `qq-bot/qq_relay.mjs` — 不依赖 Harness 的 relay | 可用；本仓库 14 个套件共 **1061 项离线检查**（脚本化模型服务 + 模拟网关），另有变异测试与断言强度审计，真实本地模型实测往返约 0.5 s |
+| `qq-bot/qq_relay.mjs` — 不依赖 Harness 的 relay | 可用；本仓库 15 个套件共 **1086 项离线检查**（脚本化模型服务 + 模拟网关），另有变异测试与断言强度审计，真实本地模型实测往返约 0.5 s |
 | `dsh-onebot-bridge/` — Harness 插件 | 可用；`.bridge-test/harness.mjs` **56 项全过**，路由在运行中的 Harness 上确认过 |
 | 网关接线（LuckyLilliaBot v9.0.13） | 已安装并配置；事件签名是对照网关自己的源码验证的 |
 | **真实 QQ 账号的端到端** | **未打通**：任何受支持网关登录个人 QQ 都需要签名服务的 Auth Token，那是我们无法从本机获取的外部账号 |
@@ -66,10 +66,10 @@ QQ 账号  <->  任意 OneBot 11 网关  <->  qq-bot/qq_relay.mjs  <->  任意 O
 ```
 qq-bot/                relay：webhook 入、模型调用、send_msg 出（不启动任何 Harness 会话）
 dsh-onebot-bridge/     做同样的事、但走 Harness 会话的插件                [link-installed]
-dsh-bilibili-toolkit/  B 站读取/发布 skills                              [link-installed]
 dsh-code-toolkit/      repo-map / change-review skills                   [link-installed]
-scripts/               install-llbot.ps1、set-ob11-token.mjs、qq-stack.ps1、probe-gateway-actions.mjs
-tests/                 relay 测试、bundle 检查、探针
+scripts/               install-llbot.ps1、set-ob11-token.mjs、qq-stack.ps1、probe-gateway-actions.mjs、
+                       gateway-dialect.mjs（识别你对接的是哪家 OneBot 11 网关）
+tests/                 relay 测试、bundle 检查、探针、网关方言
 .bridge-test/          bridge 的自包含测试台（模拟网关）
 docs/                  qq-setup.md（通用手册）、findings.md（可移植证据）、releases.md（发布包）
 vendor/                第三方网关，由 scripts/install-llbot.ps1 创建，不提交

@@ -4,6 +4,36 @@ All notable changes to this repository. Dates are ISO 8601. The bridge follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and semantic versioning; the relay is versioned
 alongside it because the two share one test suite.
 
+## [1.8.0] - 2026-12-19
+
+### Added
+- **`scripts/gateway-dialect.mjs`** names the OneBot 11 gateway you are pointed at - LuckyLilliaBot, NapCat,
+  SnowLuma, Lagrange, or "unknown" - using only `get_status` and `get_version_info`, which answer while logged
+  out. No account, no conversation touched. The vendor markers are quoted from distributions on this machine
+  with file and line, because a table written from memory gets them wrong: LLBot still reports `app_name:
+  "LLOneBot"` (legacy name, `chunk-ZRXPNJWJ.js:2321`) and NapCat reports `"NapCat.Onebot"`, not `"NapCat"`.
+- **`docs/gateways.md`**: what each route costs - signing service, inbound auth form, account risk - and what
+  has and has not been verified from this repository. It also answers the question people keep asking: why
+  older setups needed no token. Those gateways borrowed the official client's signing; the successors that
+  reimplemented the protocol had to buy it, and that is what the Auth Token is.
+- `tests/gateway_test.mjs` (25 checks) drives the probe against mock gateways; four mutants attack the new
+  code and all four are killed. Kill rate 98% (40 of 41).
+- `scripts/count-checks.mjs` now fails when a suite is measured locally but **not run by CI**.
+
+### Fixed
+- The new guard paid for itself immediately: `tests/env_location_test.mjs` (added in #20) and
+  `tests/watch_test.mjs` were never executed by any CI step. Both are wired now, and the measured totals move
+  from 14 suites / 1061 checks to 15 suites / 1086 checks - the honest number the documents had been
+  understating.
+- `scripts/mutation-test.mjs` copied only `qq-bot`, `tests` and `.bridge-test` into its scratch tree, so a
+  mutant aimed at `scripts/` threw `ENOENT`, the summary line never printed, and count-checks reported
+  "NaN applied, NaN killed (0%)". A checker printing a meaningless figure is worse than one that fails loudly:
+  `scripts` is copied now, and a missing summary line is a stated failure.
+- README had a sentence fragment spliced into the middle of another sentence ("...fails if a document
+  overstates repository, [bilibili-toolkit]..."), residue of an automated edit nobody re-read. Rewritten.
+- The zh-CN tree still listed `dsh-bilibili-toolkit/` as part of this repository; that directory left at the
+  split and is not packaged.
+
 ## [1.7.3] - 2026-12-19
 
 ### Fixed

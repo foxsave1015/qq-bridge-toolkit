@@ -55,6 +55,10 @@ const MUTATIONS = [
   { group: 'satori', file: 'qq-bot/adapters/satori.mjs', find: 'case \'quote\': onRefused(new Error(\'satori: quoting is not declared as supported by this adapter\')); break', replace: 'case \'quote\': out.push({ type: \'quote\', data: { id: part.id } }); break', note: 'an undeclared capability starts being sent' },
   { group: 'satori', file: 'qq-bot/adapters/satori.mjs', find: '...(key ? { authorization: `Bearer ${key}` } : {})', replace: '', note: 'bearer auth dropped from satori calls' },
   { group: 'personas', file: 'qq-bot/core/personas.mjs', find: 'if (!isPersonaName(name))', replace: 'if (false)', note: 'persona name validation removed' },
+  { group: 'gateway', file: 'scripts/gateway-dialect.mjs', find: "if (vendor.match.test(value)) return key", replace: "if (true) return key", note: 'the first vendor always matches, so every gateway is named something' },
+  { group: 'gateway', file: 'scripts/gateway-dialect.mjs', find: "match: /^(lonebot|llonebot|luckylillia|llbot)/i", replace: "match: /^llbot/i", note: 'the legacy LLOneBot marker stops matching the gateway that still sends it' },
+  { group: 'gateway', file: 'scripts/gateway-dialect.mjs', find: "signsEvents: known ? known.signsEvents : null", replace: "signsEvents: true", note: 'an unsigned gateway is reported as signing its events' },
+  { group: 'gateway', file: 'scripts/gateway-dialect.mjs', find: "if (version.json === null || status.json?.retcode === undefined)", replace: "if (false)", note: 'a proxy answering HTML is classified as a gateway' },
 ]
 
 const SUITES = {
@@ -62,12 +66,13 @@ const SUITES = {
   relay: 'tests/relay_test.mjs', adapter: 'tests/relay_test.mjs', commands: 'tests/relay_test.mjs',
   memory: 'tests/memory_test.mjs', schedule: 'tests/schedule_test.mjs', telegram: 'tests/telegram_test.mjs',
   routes: 'tests/routes_test.mjs', personas: 'tests/personas_test.mjs', satori: 'tests/satori_test.mjs',
+  gateway: 'tests/gateway_test.mjs',
 }
 
 const only = process.argv[2]
 const work = mkdtempSync(path.join(os.tmpdir(), 'mutants-'))
 try {
-  for (const dir of ['qq-bot', 'tests', '.bridge-test']) {
+  for (const dir of ['qq-bot', 'tests', '.bridge-test', 'scripts']) {
     cpSync(path.join(ROOT, dir), path.join(work, dir), { recursive: true, filter: src => !src.includes('node_modules') || src.includes('.bridge-test') })
   }
 
