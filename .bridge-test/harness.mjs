@@ -306,6 +306,62 @@ check('standard data.text reached the session',
 check('flat text-only segment still tolerated',
   ctx.calls.followups.some(entry => entry.message.content[0].text.includes('签名上报')))
 
+// The P0 from docs/UPSTREAM.md §1: a turn that dies before emitting text used to be invisible
+// from the chat side. The sibling project shipped an identical bridge with the same hole, and
+// its 75-check verifier never caught it either because no test ever emitted an error turn.
+// These checks exist so the fix cannot silently rot.
+log('\n10) a turn that dies silently answers with one short sentence')
+const errSession = String(created.sessionId)
+// Earlier groups left this chat busy (the signed/webhook messages queued instead of dispatching).
+// Close that turn first so the counts below only see what this group does.
+emit(ctx, errSession, { type: 'turn/end', data: { turn: 8, reason: 'completed' } })
+await until(() => false, 200)
+const beforeError = received.length
+await post(ctx, { body: { post_type: 'message', message_type: 'private', user_id: 111, message: message('这条会让回合失败') } })
+emit(ctx, errSession, { type: 'turn/end', data: { turn: 9, reason: 'error' } })
+await until(() => received.length > beforeError)
+check('error turn produced exactly one outbound message', received.length === beforeError + 1, `delta=${received.length - beforeError}`)
+const errorMsg = received[received.length - 1]?.body?.message || ''
+check('silent error turn says it failed instead of nothing', errorMsg.includes('没跑成') && errorMsg.includes('error'), errorMsg)
+check('error reply still targets the same private sender',
+  received[received.length - 1]?.body?.user_id === 111, JSON.stringify(received[received.length - 1]?.body))
+
+// A completed turn that legitimately produced no text must NOT trigger the sentence, or every
+// quiet answer becomes a false alarm. until(() => false, ms) is the "wait and see nothing" idiom.
+const beforeQuiet = received.length
+await post(ctx, { body: { post_type: 'message', message_type: 'private', user_id: 111, message: message('这条正常结束但没文本') } })
+emit(ctx, errSession, { type: 'turn/end', data: { turn: 10, reason: 'completed' } })
+await until(() => false, 250)
+check('completed turn without text stays silent', received.length === beforeQuiet, `delta=${received.length - beforeQuiet}`)
+
+// answered must reset per turn: the second error turn should speak again, not be swallowed by
+// a flag left true from the first one.
+const beforeSecond = received.length
+await post(ctx, { body: { post_type: 'message', message_type: 'private', user_id: 111, message: message('第二个错误回合') } })
+emit(ctx, errSession, { type: 'turn/end', data: { turn: 11, reason: 'error' } })
+await until(() => received.length > beforeSecond)
+check('answered flag resets, second error turn still replies',
+  received.length === beforeSecond + 1 && (received.at(-1)?.body?.message || '').includes('没跑成'),
+  `delta=${received.length - beforeSecond}`)
+
+// And when the agent does answer, turn/end must not tack the error sentence on afterwards.
+const beforeGood = received.length
+await post(ctx, { body: { post_type: 'message', message_type: 'private', user_id: 111, message: message('这条会正常回答') } })
+emit(ctx, errSession, { type: 'assistant/message', data: { stream: [{ type: 'text-delta', text: '正常回答' }] } })
+await until(() => received.length > beforeGood)
+const afterAnswer = received.length
+emit(ctx, errSession, { type: 'turn/end', data: { turn: 12, reason: 'completed' } })
+await until(() => false, 250)
+check('answered turn gets no extra error sentence', received.length === afterAnswer, `delta=${received.length - afterAnswer}`)
+
+log('\n11) unset agentPreset warns at startup (UPSTREAM §4: empty slot falls through to standard)')
+const barePreset = makeCtx()
+plugin.apply(barePreset, { ...config, agentPreset: '' })
+check('missing agentPreset warns at startup',
+  barePreset.logs.warn.some(line => line.includes('agentPreset')), JSON.stringify(barePreset.logs.warn))
+check('the warning names the danger, not just the field',
+  barePreset.logs.warn.some(line => line.includes('standard')), JSON.stringify(barePreset.logs.warn))
+
 server.close()
 log(`\n${failures.length === 0 ? 'ALL CHECKS PASSED' : failures.length + ' CHECK(S) FAILED'}`)
 for (const failure of failures) log(' - ' + failure)

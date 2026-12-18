@@ -4,6 +4,24 @@ All notable changes to this repository. Dates are ISO 8601. The bridge follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and semantic versioning; the relay is versioned
 alongside it because the two share one test suite.
 
+## [1.7.3] - 2026-12-19
+
+### Fixed
+- **A dead turn is no longer silent.** When a session's turn ends with any reason
+  other than `completed` and nothing was sent to the chat meanwhile, the bridge now
+  replies with one short line naming the reason (UPSTREAM §1, the sibling project's
+  P0). Before this, a prompt that threw at assembly time looked exactly like a bot
+  that ignored you.
+
+### Added
+- Startup warns when `agentPreset` is unset, because an empty slot lands on the
+  host default `standard` — full local tools — which is the wrong shape for a bot
+  answering strangers (UPSTREAM §4). The bridge cannot enumerate the host's
+  presets, so it says the quiet part loudly instead of pretending to validate.
+- Harness groups 10 and 11: error turn speaks, completed-quiet turn stays silent,
+  the answered flag resets, answered turns get no false alarm, unset preset warns.
+  Suite goes 48 → 56 checks; repository total moves 1053 → 1061 across 14 suites.
+
 ## [1.7.2] - 2026-12-13
 
 ### Changed

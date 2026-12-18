@@ -68,7 +68,7 @@ server, `GET /onebot` returns `405`, and `POST` returns `503` while the token va
 that process — the intended fail-closed behavior.
 
 The full round trip runs in `../.bridge-test/harness.mjs` against a mock OneBot 11 HTTP server
-(40 checks, all passing on 2026-12-12):
+(56 checks, all passing on 2026-12-19):
 
 ```
 node ../.bridge-test/harness.mjs

@@ -22,10 +22,11 @@ empty, which is easy to miss when you are watching chat traffic.
 
 Why this repo cares: `index.js` joins `assistant/message` text and sends it only
 if non-empty, and `turn/end` clears the busy flag whatever the reason is. A turn
-that ends in error produces exactly their symptom here too — the QQ user sees
-silence, and the only trace is a swallowed event. The fix is not complicated
-(catch the error reason, reply "the agent failed: <one line>", log it), but it is
-untested territory: the mock harness replays happy turns only. See ROADMAP.
+that ends in error produced exactly their symptom here too — the QQ user sees
+silence, and the only trace is a swallowed event. Fixed now (1.7.3): `turn/end`
+with a non-`completed` reason and no outbound text for that turn sends one short
+sentence naming the reason, and the harness group 10 replays exactly that — error
+turn speaks, quiet-but-completed turn stays silent, the flag resets per turn.
 
 ## 2. Static assertions do not prove a prompt is parseable
 
@@ -37,10 +38,12 @@ a session, send one prompt, wait for `turn/end`, require `reason.kind ===
 "completed"` and non-empty text. Their words: "只有真跑一回合才能证明它可解析" —
 only actually running a turn proves the prompt parses.
 
-This repo's harness (`../.bridge-test/harness.mjs`, 40 checks) has the same hole:
+This repo's harness (`../.bridge-test/harness.mjs`, 56 checks) had the same hole:
 it stubs the two host imports and replays scripted events, so it proves the bridge
-reacts correctly to events, not that a real session produces any. Same patch
-applies: somewhere in the live smoke test, one message should make it to a real
+reacts correctly to events, not that a real session produces any. Group 10 closed
+the *replay* half of that by feeding an error turn through; the live half still
+needs a real one-message round trip against a running host. Same patch applies:
+somewhere in the live smoke test, one message should make it to a real
 `assistant/message`.
 
 ## 3. Globally-mounted tools leak into locked-down sessions
@@ -64,8 +67,11 @@ Their rule (`RULES.md`): an unparseable or nonexistent preset name must not be
 passed through as empty. An empty preset slot means the host applies `standard` —
 full local tools — which for a bot answering strangers in group chats is the
 exact opposite of the intent. Their code reads the preset list at startup, warns,
-and falls back to a *named safe* preset. This bridge accepts `agentPreset` or the
-profile default without validating either. Same criticism applies.
+and falls back to a *named safe* preset. This bridge cannot read the host's
+preset list — there is no enumerate interface the plugin can call — so the honest
+version landed instead: an unset `agentPreset` triggers a startup warning that
+names `standard` and the risk, and the harness pins it. Full validation of a
+*wrong* name still waits on the live smoke test.
 
 ## 5. One process, or messages double
 
