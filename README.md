@@ -20,7 +20,7 @@ Everything here is local-first: the model endpoint, the transcripts, and the tok
 
 | Piece | State |
 |---|---|
-| `qq-bot/qq_relay.mjs` — DSH-free relay | working; 1053 offline Node checks across 14 suites in this repository, plus 250 Python tests in the separate [bilibili-toolkit](https://github.com/foxsave1015/bilibili-toolkit) — and at start-up it verifies `llm.model` against the endpoint's `/models` catalogue (`modelProbe`, default on), because probing the local engine found that an unknown model returns HTTP 200 with a fabricated answer |
+| `qq-bot/qq_relay.mjs` — DSH-free relay | working; 1061 offline Node checks across 14 suites in this repository, plus 292 Python tests in the separate [bilibili-toolkit](https://github.com/foxsave1015/bilibili-toolkit) — and at start-up it verifies `llm.model` against the endpoint's `/models` catalogue (`modelProbe`, default on), because probing the local engine found that an unknown model returns HTTP 200 with a fabricated answer |
 | rich replies (image / sticker / quote / mention / voice / video / file) | works; confined by a media-root whitelist, 36 parser checks |
 | platform adapter layer | works; `qq-bot/core/bus.mjs` defines the contract and enforces declared capabilities. `config.platform` selects the adapter — onebot11 (QQ webhook), satori (QQ official bot, WebSocket), telegram (webhook **or** long-poll, which the relay now drives on an interval and can stop). An unknown platform name is a start-up error that lists the valid ones. Telegram has 181 offline checks; it has **never round-tripped to the real Bot API** here, so those are contract evidence, not service evidence |
 | per-chat personas, model routing, long-term memory, scheduler | implemented, covered offline, and **called by the relay** (personas 64, routes 44, memory 115, schedule 174); every message the relay answers runs through the wake gate and the limiter |
@@ -168,8 +168,9 @@ survivor instead of hiding it. That process found 38%-coverage claims, an OR-ass
 code, and four shipped bugs — read it before trusting any green badge here.
 
 ```sh
-node .bridge-test/harness.mjs     # 48 checks: auth both ways, size cap, allowlist, session per chat,
-                                  # busy queue, reply shape, truncation, data.text segments
+node .bridge-test/harness.mjs     # 56 checks: auth both ways, size cap, allowlist, session per chat,
+                                  # busy queue, reply shape, truncation, data.text segments,
+                                  # silent error turns, unset-preset warning
 node tests/outbound_test.mjs      # 36 checks: segment parsing, media-root confinement, traversal, urls
 node tests/policy_test.mjs        # 52 checks: wake decisions, dedupe, listen windows, debouncing,
                                   # rate limits and cooldowns, webhook signature forms

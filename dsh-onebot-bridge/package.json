@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-onebot-bridge",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "private": true,
   "description": "OneBot 11 bridge: inbound QQ messages drive a Harness session and the answer goes back to the chat.",
   "type": "module",

@@ -2,17 +2,14 @@
 
 ## Now
 
-v1.7.2 is tagged and released. This branch (`docs/upstream-notes`) adds
-`docs/UPSTREAM.md` — real failure modes borrowed from the sibling Chinese
-qq-bridge project, cited to its own adaptation notes — plus this file. Nothing
-here changes code.
+v1.7.3 ships the error-reason reply and the unset-preset warning (steps 1 and 3
+below, done 2026-12-19). `docs/UPSTREAM.md` narrates both fixes where the failure
+modes are described.
 
 ## Next, in order
 
-1. **Error-reason reply.** A turn that ends `reason: error` is currently silent to
-   the QQ user (see UPSTREAM §1). Small patch to the `turn/end` handler: when the
-   reason is an error and no `assistant/message` arrived, send one short line. Needs
-   a mock-harness case with an error reason — the harness has never exercised one.
+1. ~~**Error-reason reply.**~~ Done in 1.7.3 — turn/end with a non-completed
+   reason and no outbound text sends one short line; harness group 10 pins it.
 2. **One live turn, end to end.** The mock harness replays scripted events, so it
    proves reactions, not liveness (UPSTREAM §2). The smoke checklist should grow one
    item: one real message that comes back with a real reply. The gateway side is
@@ -21,9 +18,10 @@ here changes code.
    their OneBot HTTP server plus one shared webhook token, which is exactly what
    `tokenEnv` already does; no auth token is taken from anything. What remains
    unproven is the QQ account itself and live risk control, not the plumbing.
-3. **Preset sanity at startup.** Warn (or refuse) when `agentPreset` names a preset
-   that is not in the host's list (UPSTREAM §4), instead of silently accepting an
-   empty slot that lands on `standard`.
+3. ~~**Preset sanity at startup.**~~ Done in 1.7.3 as far as the plugin interface
+   allows — unset `agentPreset` warns and names `standard` (UPSTREAM §4). Validating
+   a *wrong* name needs a host preset-list API this plugin cannot reach; the live
+   smoke test is the remaining half.
 4. **Durable chat→session map.** Still the in-memory v1 limit called out in the
    README. Waiting on step 2 to prove the live path before adding a storage table.
 

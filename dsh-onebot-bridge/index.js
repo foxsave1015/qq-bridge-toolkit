@@ -75,13 +75,21 @@ export function apply(ctx, config) {
   const maxReplyChars = config.maxReplyChars || DEFAULT_MAX_REPLY_CHARS
   const maxBodyBytes = config.maxBodyBytes || DEFAULT_MAX_BODY_BYTES
 
-  /** chat key -> { sessionId, busy, queue, text } */
+  /** chat key -> { sessionId, busy, answered } — answered tracks whether the current turn
+   * produced an outbound message yet, which is what makes a silent error turn detectable. */
   const chats = new Map()
   /** session id -> chat key, so the event listener knows whom to answer. */
   const sessions = new Map()
 
   if (allowFrom.size === 0) {
     ctx.logger?.warn?.('onebot-bridge: allowFrom is empty, so every inbound message will be ignored')
+  }
+  // The sibling bridge's §4: an unset preset slot is not "no tools", it is the host's default
+  // preset, which is `standard` — full local tools. A bot answering strangers should never sit
+  // on that by accident, so say it out loud at startup instead of discovering it in an incident.
+  if (!config.agentPreset) {
+    ctx.logger?.warn?.('onebot-bridge: agentPreset is unset; sessions will run on the host default preset '
+      + '(standard), which carries local tools — wrong shape for a chat-facing bot, see docs/UPSTREAM.md')
   }
   if (!tokenEnv) {
     ctx.logger?.warn?.('onebot-bridge: tokenEnv is unset, so the inbound route will refuse requests')
@@ -133,7 +141,7 @@ export function apply(ctx, config) {
 
     let chat = chats.get(key)
     if (!chat) {
-      chat = { sessionId: null, busy: false }
+      chat = { sessionId: null, busy: false, answered: false }
       chats.set(key, chat)
     }
     let agent = chat.sessionId ? ctx.agents.get(brandString(chat.sessionId)) : undefined
@@ -166,13 +174,31 @@ export function apply(ctx, config) {
       for (const { chunk } of expandAssistantStream(event.data.stream)) {
         if (chunk.type === 'text-delta') text += chunk.text
       }
-      if (text.trim()) void sendTo(text.trim(), { message_type: key.split(':')[0],
-        group_id: key.startsWith('group:') ? key.slice(6) : undefined,
-        user_id: key.startsWith('private:') ? key.slice(8) : undefined })
+      if (text.trim()) {
+        const chat = chats.get(key)
+        if (chat) chat.answered = true
+        void sendTo(text.trim(), { message_type: key.split(':')[0],
+          group_id: key.startsWith('group:') ? key.slice(6) : undefined,
+          user_id: key.startsWith('private:') ? key.slice(8) : undefined })
+      }
     }
     if (event.type === 'turn/end') {
       const chat = chats.get(key)
-      if (chat) chat.busy = false
+      if (chat) {
+        const reason = String(event.data?.reason ?? '')
+        // A turn that dies before producing text is invisible from the chat side — the
+        // sibling bridge's P0, and the reason this line exists. Say one short sentence
+        // instead of letting the user stare at nothing.
+        if (!chat.answered && reason && reason !== 'completed') {
+          void sendTo(`这回合没跑成（${reason}），智能体没有回复。可以稍后再发一次。`, {
+            message_type: key.split(':')[0],
+            group_id: key.startsWith('group:') ? key.slice(6) : undefined,
+            user_id: key.startsWith('private:') ? key.slice(8) : undefined,
+          })
+        }
+        chat.answered = false
+        chat.busy = false
+      }
     }
   })
 
