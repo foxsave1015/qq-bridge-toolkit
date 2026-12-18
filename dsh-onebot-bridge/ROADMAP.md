@@ -14,9 +14,13 @@ here changes code.
    reason is an error and no `assistant/message` arrived, send one short line. Needs
    a mock-harness case with an error reason — the harness has never exercised one.
 2. **One live turn, end to end.** The mock harness replays scripted events, so it
-   proves reactions, not liveness (UPSTREAM §2). The v1.7.2 smoke checklist should
-   grow one item: one real message that comes back with a real reply. Blocked on a
-   QQ account and a reachable gateway; no substitute.
+   proves reactions, not liveness (UPSTREAM §2). The smoke checklist should grow one
+   item: one real message that comes back with a real reply. The gateway side is
+   already staged on this machine — a NapCat shell tree and a SnowLuma v2.1.1 runtime
+   with its local API catalog, both inspected 2026-12-18. This bridge needs only
+   their OneBot HTTP server plus one shared webhook token, which is exactly what
+   `tokenEnv` already does; no auth token is taken from anything. What remains
+   unproven is the QQ account itself and live risk control, not the plumbing.
 3. **Preset sanity at startup.** Warn (or refuse) when `agentPreset` names a preset
    that is not in the host's list (UPSTREAM §4), instead of silently accepting an
    empty slot that lands on `standard`.
