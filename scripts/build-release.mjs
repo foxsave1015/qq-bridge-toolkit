@@ -17,6 +17,7 @@
 import { createHash } from 'node:crypto'
 import { deflateRawSync, inflateRawSync } from 'node:zlib'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -93,6 +94,20 @@ function walk (dir = ROOT, out = []) {
     } else if (entry.isFile()) out.push(rel)
   }
   return out.sort()
+}
+
+/**
+ * Prefer the git index over walking the directory. The maintainer tree accumulates operational
+ * directories (_ops, _diag, scratch clones) that are deliberately untracked; walking the working
+ * copy pulls them into the full package and the size assertions correctly refuse to ship them.
+ * The index is exactly what CI's checkout contains, so local and CI build the same archive.
+ * Falls back to walking when git is unavailable (source-only distro, no .git).
+ */
+function trackedFiles () {
+  const git = spawnSync('git', ['-C', ROOT, 'ls-files', '-z'], { encoding: 'utf8' })
+  if (git.status !== 0) return null
+  const list = git.stdout.split('\0').filter(Boolean).sort()
+  return list.length ? list : null
 }
 
 /**
@@ -723,7 +738,7 @@ function buildPackage ({ file, entries, required, forbiddenExtra = [], maxBytes 
 // build
 // ---------------------------------------------------------------------------
 
-const files = walk()
+const files = trackedFiles() ?? walk()
 const kept = files.filter(rel => !isExcluded(rel))
 const dropped = files.filter(rel => !kept.includes(rel))
 const read = rel => ({ name: rel, data: readFileSync(path.join(ROOT, rel)), mode: 0o644 })

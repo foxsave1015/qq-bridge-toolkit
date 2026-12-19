@@ -12,6 +12,12 @@ alongside it because the two share one test suite.
   `~4.2.1` (`@deepseek-ai/cordis`) — the versions installed on the machine this bridge is developed on.
   Against them the plugin loads clean; against the old 0.2.2-era prereleases the host logged plugin
   exceptions on startup. No runtime code changed; the declaration had simply rotted past the host.
+- **`build-release.mjs` now collects files from the git index instead of walking the directory.** The
+  maintainer tree has accumulated operational directories (`_ops`, `_diag`, scratch clones of the sibling
+  repos) that are deliberately untracked. Walking picked them up and the full package ballooned to 1598
+  files / 77 MB, which the size assertions correctly refused to ship — the guard worked, the collector
+  was wrong. CI's checkout never sees those directories, so only local releases were affected. Falls back
+  to walking when git is unavailable.
 
 ## [1.8.0] - 2026-12-19
 
