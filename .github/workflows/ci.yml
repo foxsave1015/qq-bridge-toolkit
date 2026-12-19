@@ -100,6 +100,11 @@ jobs:
           node tests/schedule_test.mjs
           node tests/telegram_test.mjs
           node tests/satori_test.mjs
+          node tests/gateway_test.mjs
+          node tests/env_location_test.mjs
+          node tests/watch_test.mjs
+          # The gateway probe answers only get_status / get_version_info, which reply while logged out: no CI
+          # step here needs an account, a token or a gateway binary.
           # Both adapters run against injected transports. Neither has round-tripped to a real Bot API or
           # a real Satori server from this repository: treat the assertions as contract evidence only.
 

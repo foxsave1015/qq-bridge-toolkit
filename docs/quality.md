@@ -26,7 +26,7 @@ passed unconditionally, since removed).
 Semantic changes are applied to a scratch copy of the tree (guards removed, clamps dropped, comparisons
 flipped, off-by-one introduced), and each mutant must be caught by the relevant suite.
 
-Latest run: **37 mutants applied, 36 killed, 1 survived (97% kill rate), 0 patterns stale.**
+Latest run: **42 mutants applied, 41 killed, 1 survived (98% kill rate), 0 patterns stale.**
 
 The first measurement of this number was **38%**. The gap was real and it was damning:
 

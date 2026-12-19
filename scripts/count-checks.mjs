@@ -27,6 +27,20 @@ function suites () {
 // Listing it as measured would be a fabricated number; the honest state is "exists, not executed".
 const NOT_RUN = ['tests/provider_test.mjs']
 
+// Every test file on disk must be run by CI. A suite that exists, passes locally and is never executed in the
+// pipeline is coverage the README promises and the build does not measure - the sibling repository lost 30 tests
+// that way for several releases, and this repository acquired an unwired suite the same week it was added.
+function ciRunsSuite (relPath) {
+  try {
+    const workflow = readFileSync(path.join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8')
+    // normalise: suites() builds platform paths with backslashes on Windows, the workflow spells them with
+    // forward slashes, and a checker whose verdict depends on the OS it ran on is not a checker
+    return workflow.includes(relPath.split(path.sep).join('/'))
+  } catch {
+    return true // no workflow to check: the totals step is not the place to report a missing file
+  }
+}
+
 const rows = []
 for (const suite of suites()) {
   if (NOT_RUN.includes(suite.replace(/\\/g, '/'))) continue
@@ -48,6 +62,12 @@ const DOC_FILES = ['README.md', 'README.zh-CN.md', 'DISCLAIMER.md', 'docs/qualit
 const CLAIM = /(\d[\d,]{2,})\s+(?:reproducible\s+)?(?:offline\s+)?(?:Node\s+|Python\s+)?checks/gi
 
 const problems = [...failing.map(row => `suite exited non-zero: ${row.suite}`)]
+
+// a suite that is counted here but never executed in CI is a promise the pipeline does not keep: the sibling
+// repository lost 30 tests that way for releases, and this one gained an unwired suite the week it was added
+for (const row of rows) {
+  if (!ciRunsSuite(row.suite)) problems.push(`${row.suite} is measured by this script but no CI step runs it`)
+}
 // Only repository-total-sized claims are verified. Small numbers are per-suite or unrelated counts and are
 // listed rather than guessed at: an earlier version of this check tried to attribute them by keyword and
 // silently excused a wrong total because the sentence happened to contain the word "relay".
@@ -115,6 +135,12 @@ let mutationRate = null
 if (existsSync(quality)) {
   const mutation = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'mutation-test.mjs')], { encoding: 'utf8', timeout: 600_000 })
   const line = (mutation.stdout.match(/mutants: (\d+) applied, (\d+) killed, (\d+) survived, (\d+) stale patterns/) ?? [])[0]
+  if (!line) {
+    // without this, a crashed mutation run printed "NaN applied, NaN killed (0%)" and every downstream number
+    // comparison silently compared against NaN - a checker that reports a meaningless figure is worse than one
+    // that fails loudly
+    problems.push('scripts/mutation-test.mjs produced no summary line (it probably crashed): no kill rate to check')
+  }
   const applied = Number((line?.match(/mutants: (\d+)/) ?? [])[1])
   const killed = Number((line?.match(/(\d+) killed/) ?? [])[1])
   const survivors = Number((line?.match(/(\d+) survived/) ?? [])[1])

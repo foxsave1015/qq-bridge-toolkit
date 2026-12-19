@@ -84,13 +84,21 @@ timers.at(-1).fn()
 check('the batch reaches the callback, not the void', Array.isArray(flushed) && flushed.length === 3, JSON.stringify(flushed))
 check('pending is cleared after flush', debouncer.size('group:9') === 0)
 
-const d3 = createDebouncer({ windowMs: 3000, maxWaitMs: 400, setTimer, clearTimer })
+// the clock is injected too: with only setTimer faked, the arithmetic still ran on wall time and this
+// assertion measured 399 on Windows CI and 400 everywhere else. A number that depends on the machine the test
+// ran on is not a test of the code.
+let virtual = 1_000_000
+const d3 = createDebouncer({ windowMs: 3000, maxWaitMs: 400, setTimer, clearTimer, now: () => virtual })
 d3.add('private:2', { text: 'a' }, () => {})
 const first = timers.at(-1).ms
+virtual += 150
 d3.add('private:2', { text: 'b' }, () => {})
 const second = timers.at(-1).ms
 check('the first delay is capped by maxWaitMs', first === 400, String(first))
-check('later messages shrink toward the deadline', second <= first, `${first} then ${second}`)
+check('later messages shrink toward the deadline, exactly', second === 250, `${first} then ${second}`)
+virtual += 400
+d3.add('private:2', { text: 'c' }, () => {})
+check('past the deadline the delay floors at zero rather than going negative', timers.at(-1).ms === 0, String(timers.at(-1).ms))
 
 let fired = false
 const d4 = createDebouncer({ windowMs: 10, maxWaitMs: 10, setTimer, clearTimer })

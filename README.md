@@ -6,7 +6,7 @@
 >
 > Automating a personal QQ account violates Tencent's terms of service and can get the account restricted or
 > permanently banned. Three gateways in this ecosystem were shut down or archived in 2026, one after a legal
-> letter. This code is substantially **AI-assisted**; its claims are backed by 1040 reproducible offline
+> letter. This code is substantially **AI-assisted**; its claims are backed by 1087 reproducible offline
 > checks and mutation testing rather than by being finished software. Use a throwaway account, read
 > **[DISCLAIMER.md](DISCLAIMER.md)** first, and do not run this if that risk is not yours to take.
 
@@ -20,13 +20,13 @@ Everything here is local-first: the model endpoint, the transcripts, and the tok
 
 | Piece | State |
 |---|---|
-| `qq-bot/qq_relay.mjs` — DSH-free relay | working; 1061 offline Node checks across 14 suites in this repository, plus 292 Python tests in the separate [bilibili-toolkit](https://github.com/foxsave1015/bilibili-toolkit) — and at start-up it verifies `llm.model` against the endpoint's `/models` catalogue (`modelProbe`, default on), because probing the local engine found that an unknown model returns HTTP 200 with a fabricated answer |
+| `qq-bot/qq_relay.mjs` — DSH-free relay | working; 1087 offline Node checks across 15 suites in this repository, plus 299 Python tests in the separate [bilibili-toolkit](https://github.com/foxsave1015/bilibili-toolkit) — and at start-up it verifies `llm.model` against the endpoint's `/models` catalogue (`modelProbe`, default on), because probing the local engine found that an unknown model returns HTTP 200 with a fabricated answer |
 | rich replies (image / sticker / quote / mention / voice / video / file) | works; confined by a media-root whitelist, 36 parser checks |
 | platform adapter layer | works; `qq-bot/core/bus.mjs` defines the contract and enforces declared capabilities. `config.platform` selects the adapter — onebot11 (QQ webhook), satori (QQ official bot, WebSocket), telegram (webhook **or** long-poll, which the relay now drives on an interval and can stop). An unknown platform name is a start-up error that lists the valid ones. Telegram has 181 offline checks; it has **never round-tripped to the real Bot API** here, so those are contract evidence, not service evidence |
 | per-chat personas, model routing, long-term memory, scheduler | implemented, covered offline, and **called by the relay** (personas 64, routes 44, memory 115, schedule 174); every message the relay answers runs through the wake gate and the limiter |
 | vision (image understanding) and ASR | **opt-in, and wired into the reply path** (`vision.enabled`, `speech.enabled`): an inbound image becomes `[image: …]` and a voice message becomes `[voice transcript: …]` **as user content**, before the chat model sees them. A down or unconfigured provider costs the caption, never the answer, and nothing is invented in its place (media 73, speech 67, and 14 wiring checks in `tests/relay_test.mjs`). No hosted vision or ASR provider has been called from this repository, so those integrations stay unverified. |
 | Satori adapter (official-bot route) | wired: `"platform": "satori"` selects it, inbound events arrive over the adapter's own WebSocket stream through the same pipeline (allowlist, wake gate, limiter, debouncer), and the HTTP route answers **501 with a reason** instead of a misleading 401. 32 offline checks plus ingest assertions in `tests/relay_test.mjs`. **Never spoken to a real Satori server** from here. |
-| wake policy, rate limits, burst merging | works; 52 checks in `tests/policy_test.mjs` — unaddressed group chatter costs nothing, a burst of three messages becomes one model call, repeated failures back off |
+| wake policy, rate limits, burst merging | works; 53 checks in `tests/policy_test.mjs` — unaddressed group chatter costs nothing, a burst of three messages becomes one model call, repeated failures back off |
 | `dsh-onebot-bridge/` — Harness plugin | working, 44 checks pass; route confirmed live on a running Harness |
 | Gateway wiring to LuckyLilliaBot v9.0.13 | installed and configured, event signing verified against the gateway's own source |
 | **End-to-end with a real QQ account** | **blocked**: logging a personal QQ number into any supported gateway requires a signing-service Auth Token, which is an external account we cannot obtain from here |
@@ -163,7 +163,7 @@ CI sets the PATH itself, which is exactly why a documented command can pass in C
 
 
 The suite is measured, not just counted. `npm run test:mutation` breaks the source on purpose and requires
-the tests to go red; the current kill rate is **97% (36 of 37 mutants)**, and `docs/quality.md` names the
+the tests to go red; the current kill rate is **98% (41 of 42 mutants)**, and `docs/quality.md` names the
 survivor instead of hiding it. That process found 38%-coverage claims, an OR-assertion that masked dead
 code, and four shipped bugs — read it before trusting any green badge here.
 
@@ -172,7 +172,7 @@ node .bridge-test/harness.mjs     # 56 checks: auth both ways, size cap, allowli
                                   # busy queue, reply shape, truncation, data.text segments,
                                   # silent error turns, unset-preset warning
 node tests/outbound_test.mjs      # 36 checks: segment parsing, media-root confinement, traversal, urls
-node tests/policy_test.mjs        # 52 checks: wake decisions, dedupe, listen windows, debouncing,
+node tests/policy_test.mjs        # 53 checks: wake decisions, dedupe, listen windows, debouncing,
                                   # rate limits and cooldowns, webhook signature forms
 node tests/relay_test.mjs         # 139 checks: guards, wake policy, dedupe, self-echo, /listen, pairing
                                   # codes, chunk splitting, usage counters — all offline
@@ -182,10 +182,14 @@ node tests/relay_handshake.mjs    # manual: a real signed event into a running r
 node tests/relay_test.mjs --real  # manual: one round trip against the configured model endpoint
 ```
 
-Every suite above runs offline; `npm run test:counts` measures the totals and fails if a document overstates
-repository, [bilibili-toolkit](https://github.com/foxsave1015/bilibili-toolkit); this repo has no dependency on it
-and neither has a shared file with the other.: a mock gateway and a scripted model server, so CI needs no GPU, no QQ
+Every suite above runs offline against a mock gateway and a scripted model server, so CI needs no GPU, no QQ
 account and no model endpoint. `relay_test.mjs --real` prints the measured latency when you do have one.
+`npm run test:counts` re-runs everything, re-runs the mutation table, and fails the build when any document
+states a number the measurement disagrees with — including a suite that is counted here but not run by CI.
+
+The gateway on the other side of the OneBot 11 socket is not part of this repository and never ships in a
+package: see [docs/gateways.md](docs/gateways.md) for what each option costs, and
+`node scripts/gateway-dialect.mjs` to find out which one you are actually talking to.
 
 ## Security model
 

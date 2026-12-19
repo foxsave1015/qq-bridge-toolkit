@@ -18,11 +18,11 @@ model does the reasoning. You will find that stated here rather than hidden in a
 What that does not mean: "unverified, vibes-based, green because nothing was checked." The opposite
 discipline is applied deliberately, because AI-written code is exactly the kind that looks finished:
 
-- **1061 offline checks** across 14 suites in this repository, plus 292 Python tests in the sibling Bilibili toolkit, all runnable in about
+- **1087 offline checks** across 15 suites in this repository, plus 299 Python tests in the sibling Bilibili toolkit, all runnable in about
   two minutes with no GPU, no QQ account and no model endpoint (`npm test`, `node scripts/demo.mjs --mock`).
 - **Mutation testing** (`npm run test:mutation`): the source is deliberately broken 37 different ways —
   guards removed, clamps dropped, comparisons flipped — and the suite must go red. The first honest
-  measurement was a **38% kill rate**; it is now **97%**, and the one surviving mutant is named in
+  measurement was a **38% kill rate**; it is now **98%**, and the one surviving mutant is named in
   [`docs/quality.md`](docs/quality.md) rather than quietly deleted from the table.
   That process found real defects in code already claimed complete: two different chat identities for one
   conversation, a debouncer that swallowed messages, an assertion written as `check(x, true)`, a test that

@@ -140,12 +140,14 @@ export function createWakeGate (config, { log = console, random = Math.random } 
  * `windowMs` of the previous message, but never holds a message longer than `maxWaitMs`, so a slow
  * typist still gets an answer. Timers are injected so tests never sleep.
  */
-export function createDebouncer ({ windowMs = 1200, maxWaitMs = 6000, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+export function createDebouncer ({ windowMs = 1200, maxWaitMs = 6000, setTimer = setTimeout, clearTimer = clearTimeout, now = () => Date.now() } = {}) {
   const pending = new Map()
 
   function schedule (chatKey, state) {
     if (state.timer) clearTimer(state.timer)
-    const sinceFirst = Math.max(0, state.deadline - Date.now())
+    // the clock is injected rather than read from Date.now inside: a test that injects setTimer but not time
+    // cannot pin the arithmetic, and this number used to be 399 on Windows CI and 400 everywhere else
+    const sinceFirst = Math.max(0, state.deadline - now())
     const delay = Math.max(0, Math.min(windowMs, sinceFirst))
     state.timer = setTimer(() => flush(chatKey), delay)
     state.timer.unref?.()
@@ -153,7 +155,7 @@ export function createDebouncer ({ windowMs = 1200, maxWaitMs = 6000, setTimer =
 
   function add (chatKey, item, onFlush) {
     let state = pending.get(chatKey)
-    if (!state) state = { items: [], deadline: Date.now() + maxWaitMs, onFlush, timer: null }
+    if (!state) state = { items: [], deadline: now() + maxWaitMs, onFlush, timer: null }
     state.items.push(item)
     state.onFlush = onFlush ?? state.onFlush
     schedule(chatKey, state)
