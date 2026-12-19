@@ -4,6 +4,15 @@ All notable changes to this repository. Dates are ISO 8601. The bridge follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and semantic versioning; the relay is versioned
 alongside it because the two share one test suite.
 
+## [1.8.1] - 2026-12-19
+
+### Fixed
+- **The plugin manifest now names the host it was actually run against.** `dsh-onebot-bridge` goes to 1.2.3
+  and its peerDependencies move to `0.3.0-rc.4` (`@deepseek-ai/dsh-brand`, `@deepseek-ai/dsh-llm`) and
+  `~4.2.1` (`@deepseek-ai/cordis`) — the versions installed on the machine this bridge is developed on.
+  Against them the plugin loads clean; against the old 0.2.2-era prereleases the host logged plugin
+  exceptions on startup. No runtime code changed; the declaration had simply rotted past the host.
+
 ## [1.8.0] - 2026-12-19
 
 ### Added
