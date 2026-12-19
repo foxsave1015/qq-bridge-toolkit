@@ -38,7 +38,7 @@ const MUTATIONS = [
   { group: 'commands', file: 'qq-bot/core/commands.mjs', find: 'if (entry.permission === \'owner\' && !ctx.isOwner)', replace: 'if (false)', note: 'owner permission gate removed' },
   { group: 'commands', file: 'qq-bot/core/commands.mjs', find: 'if (meta.usedBy) return { reply: \'that code was already used.\' }', replace: '', note: 'pairing code single-use removed' },
   { group: 'memory', file: 'qq-bot/core/memory.mjs', find: 'return firstSensitive(text) !== null', replace: 'return false', note: 'secret-storage filter removed' },
-  { group: 'telegram', file: 'qq-bot/adapters/telegram.mjs', find: 'if (!given) return false', replace: 'if (false) return false', note: 'missing webhook secret accepted' },
+  { group: 'telegram', file: 'qq-bot/adapters/telegram.mjs', find: 'if (!given) return false', replace: 'if (!given) return true', note: 'a webhook with no secret header is waved through' },
   { group: 'routes', file: 'qq-bot/core/routes.mjs', find: 'out.length < MAX_CANDIDATES', replace: 'true', note: 'candidate ceiling removed' },
   { group: 'relay', file: 'qq-bot/qq_relay.mjs', find: '    if (!activeAdapter.verifyWebhook) {\n      // 501, not 401', replace: '    if (false) {\n      // 501, not 401', note: 'a pushing transport starts accepting a webhook it cannot authenticate' },
   { group: 'relay', file: 'qq-bot/qq_relay.mjs', find: '    return route(event)\n  }', replace: '    return undefined\n  }', note: 'the HTTP path stops feeding the shared pipeline' },
