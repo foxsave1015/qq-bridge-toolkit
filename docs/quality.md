@@ -26,7 +26,7 @@ passed unconditionally, since removed).
 Semantic changes are applied to a scratch copy of the tree (guards removed, clamps dropped, comparisons
 flipped, off-by-one introduced), and each mutant must be caught by the relevant suite.
 
-Latest run: **42 mutants applied, 41 killed, 1 survived (98% kill rate), 0 patterns stale.**
+Latest run: **42 mutants applied, 42 killed, 0 survived (100% kill rate), 0 patterns stale.**
 
 The first measurement of this number was **38%**. The gap was real and it was damning:
 
@@ -39,12 +39,15 @@ The first measurement of this number was **38%**. The gap was real and it was da
   `/level`, `/logs`, `/model`.
 - Allowing a pairing code to be replayed — green. Now covered.
 
-The one surviving mutant, stated plainly rather than hidden:
+The survivor from the previous run, and why it is gone:
 
-1. `telegram.mjs`: dropping `if (!given) return false` survives because a guard immediately above also
-   rejects a missing secret. That is defence in depth working as designed — but it also means this specific
-   mutant is *equivalent*: removing it changes no observable behaviour. The honest response is to pin each
-   layer with its own test, which is still owed.
+1. `telegram.mjs`: dropping `if (!given) return false` survived because a guard immediately above also
+   rejects a missing secret — an *equivalent* mutant, one that changes no observable behaviour no matter
+   how the suite is written. The old note here said each layer still owed its own test; that framing was
+   wrong. You cannot kill an equivalent mutant, so the mutant was replaced with the flip that actually
+   matters: a missing secret header returning `true`. `missing header rejected` kills it. Kill rate 100%
+   is honest only because the equivalent mutant was deleted rather than papered over — worth remembering
+   the difference between a hole in the suite and a hole in the mutant list.
 
 A second lesson worth keeping on the record: an earlier assertion read
 `/already used|no such code/`. Accepting either outcome let the suite stay green after the single-use guard
