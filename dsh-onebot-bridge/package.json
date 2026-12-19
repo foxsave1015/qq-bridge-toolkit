@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-onebot-bridge",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "private": true,
   "description": "OneBot 11 bridge: inbound QQ messages drive a Harness session and the answer goes back to the chat.",
   "type": "module",
@@ -17,9 +17,9 @@
     "icon.svg"
   ],
   "peerDependencies": {
-    "@deepseek-ai/dsh-brand": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-llm": "0.2.2-rc.5",
-    "@deepseek-ai/cordis": "~4.1.0"
+    "@deepseek-ai/dsh-brand": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.4",
+    "@deepseek-ai/cordis": "~4.2.1"
   },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" }

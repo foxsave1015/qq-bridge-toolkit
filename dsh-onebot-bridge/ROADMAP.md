@@ -2,9 +2,13 @@
 
 ## Now
 
-v1.7.3 ships the error-reason reply and the unset-preset warning (steps 1 and 3
-below, done 2026-12-19). `docs/UPSTREAM.md` narrates both fixes where the failure
-modes are described.
+v1.8.1 ships. Long story short: steps 1 and 3 below shipped in 1.7.3, the relay-side
+work (gateway dialect probe, gateway docs) in 1.8.0, and 1.8.1 fixes the one thing the
+tests could not see — the plugin was still declaring peerDependencies against a host
+prerelease nobody runs anymore. It now declares `0.3.0-rc.4` / `cordis ~4.2.1`, the
+versions that actually load clean on this machine.
+
+What is left below is steps 2 and 4, and both need the same thing: one real QQ turn.
 
 ## Next, in order
 
