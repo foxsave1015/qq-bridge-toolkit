@@ -20,10 +20,11 @@ discipline is applied deliberately, because AI-written code is exactly the kind 
 
 - **1087 offline checks** across 15 suites in this repository, plus 299 Python tests in the sibling Bilibili toolkit, all runnable in about
   two minutes with no GPU, no QQ account and no model endpoint (`npm test`, `node scripts/demo.mjs --mock`).
-- **Mutation testing** (`npm run test:mutation`): the source is deliberately broken 37 different ways —
+- **Mutation testing** (`npm run test:mutation`): the source is deliberately broken 42 different ways —
   guards removed, clamps dropped, comparisons flipped — and the suite must go red. The first honest
-  measurement was a **38% kill rate**; it is now **98%**, and the one surviving mutant is named in
-  [`docs/quality.md`](docs/quality.md) rather than quietly deleted from the table.
+  measurement was a **38% kill rate**; it is now **100%**, after one surviving mutant had to be replaced
+  with a real flip because it was *equivalent* (removing it changed nothing). The history, including why
+  100% needed that caveat, is in [`docs/quality.md`](docs/quality.md).
   That process found real defects in code already claimed complete: two different chat identities for one
   conversation, a debouncer that swallowed messages, an assertion written as `check(x, true)`, a test that
   referenced a variable that was never declared, and a `usedBy` guard that was unreachable dead code.

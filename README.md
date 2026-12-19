@@ -163,8 +163,9 @@ CI sets the PATH itself, which is exactly why a documented command can pass in C
 
 
 The suite is measured, not just counted. `npm run test:mutation` breaks the source on purpose and requires
-the tests to go red; the current kill rate is **98% (41 of 42 mutants)**, and `docs/quality.md` names the
-survivor instead of hiding it. That process found 38%-coverage claims, an OR-assertion that masked dead
+the tests to go red; the current kill rate is **100% (42 of 42 mutants)**, and `docs/quality.md` explains
+what it took to get there — including the one mutant that had to be replaced because no suite could ever
+have killed it. That process found 38%-coverage claims, an OR-assertion that masked dead
 code, and four shipped bugs — read it before trusting any green badge here.
 
 ```sh
