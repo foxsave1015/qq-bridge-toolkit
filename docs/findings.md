@@ -95,3 +95,55 @@ SPA).
 - `node` is not on `PATH`; the repository therefore takes `NODE_BIN` and otherwise looks at `PATH`.
 - The editing tool in this environment has twice reported the opposite of what actually happened to a
   file, so every documentation edit here was re-read with `grep` before being called done.
+
+## NapCat Shell, first boot on this machine (2026-12-19, not portable)
+
+The distribution under `Desktop/h/napcat/NapCat.Shell.Windows.Node` had never been run here. It runs now.
+What that took, and what is still unproven:
+
+- The injection launchers in `napcat/` resolve `QQ.exe` from the registry uninstall key. On this box that
+  key points at an install directory that no longer exists; the only client copy left is 9.9.36-53722,
+  while the patch package (`napcat/qqnt.json`) declares 9.9.22-40990. The injection route was **not
+  attempted** — mismatched versions, and this repo does not bypass client integrity checks (`gateways.md`).
+- The Shell root is self-contained and does not need an installed client: `index.js` points
+  `NAPCAT_WRAPPER_PATH` at the bundled `wrapper.node` and the package info at the root `package.json`,
+  which declares **9.9.31-49738**. That bundled core is what actually boots.
+- First boot died with `ENOENT … <root>/config.json`, three worker retries, then exit. The Shell wants a
+  QQNT-style version config (`baseVersion`/`curVersion`/`buildId`) at `NAPCAT_QQ_VERSION_CONFIG_PATH`.
+  Writing that one small JSON with `curVersion 9.9.31-49738`, `buildId 49738` — matching the bundled
+  package — fixed it. Core 4.18.42 then booted clean, no version-compatibility warning in the log.
+- WebUI listens on 6099; its token is printed at startup and stored in `napcat/config/webui.json`.
+  QR login was offered for the two accounts with local login history. **No login was completed by the
+  tooling** — the QR was left for the account owner, and that is the intended boundary.
+- WebUI API auth, read from `napcat.mjs` (4.18.42): `POST /api/auth/login` with
+  `{ hash: sha256(token + ".napcat") }` (hex) returns `data.Credential`, which is **already** the base64
+  string of `{Data:{CreatedTime,HashEncoded},Hmac}`. Send it verbatim as `Authorization: Bearer …` or
+  `?webui_token=`. Base64-encoding it a second time gets `Unauthorized` on every later call; that cost
+  one debugging round here.
+- OB11 network config lives at `napcat/config/onebot11.json` (default) or `onebot11_<uin>.json`
+  (per-account). The config loader reads it when the adapter initializes, and `InitOneBot` only runs
+  **after login** (it fetches the logged-in user's detail first). So port 3000 stays closed before
+  login — same prerequisite as LLBot, different mechanism. Pre-writing the file works; after login the
+  adapters register from it. Verified pre-login with the repo's own probe:
+  `gateway-dialect.mjs --url http://127.0.0.1:3000` → `ECONNREFUSED`, as expected.
+- Config written for the relay: HTTP server `127.0.0.1:3000` plus an HTTP client posting to
+  `127.0.0.1:3200/onebot`, both keyed with the shared `ONEBOT_TOKEN`. ⚠ Whether NapCat's HTTP client
+  signs events (`X-Signature`) or sends a bearer header was **not verified** — no login, no events.
+  The relay accepts both channels, so either shape should pass; confirm on the first real event.
+- The `NapCat.Shell.zip` sitting next to the distribution is corrupt (`unzip`: end-of-central-directory
+  not found). Not a fallback, just a dead file.
+- The local `relay.config.json` had `envFile` pointing at another user's home and placeholder
+  `allowFrom` ids. Fixed to the real env path and an empty allowlist; the relay starts, listens on 3200,
+  and ignores everything until real ids are added from its log.
+- The relay's configured model endpoint (`127.0.0.1:8080`) is **down**: the local engine behind it was
+  removed from the DSH profile earlier and nothing else listens there. The relay says so itself
+  (`model probe failed`). A real conversation needs a working OpenAI-compatible endpoint first; the
+  Qwen Go membership has no API channel (established earlier, not re-litigated here).
+
+## Bilibili login state, re-checked 2026-12-19
+
+- The cookie JSON pasted in chat carried device fingerprints and a `bili_ticket` but **no `SESSDATA`**:
+  `x/web-interface/nav` answered `code -101, isLogin false`. Anonymous, as expected.
+- A cookie file stored on this machine from an earlier session still holds a working `SESSDATA`:
+  `nav` → `code 0, isLogin true` (read-only check, account details not recorded here). So the Bilibili line
+  is not blocked on a fresh cookie — but no automated browsing was started; that is a separate decision.
