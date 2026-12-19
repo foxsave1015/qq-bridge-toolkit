@@ -26,7 +26,7 @@ Everything here is local-first: the model endpoint, the transcripts, and the tok
 | per-chat personas, model routing, long-term memory, scheduler | implemented, covered offline, and **called by the relay** (personas 64, routes 44, memory 115, schedule 174); every message the relay answers runs through the wake gate and the limiter |
 | vision (image understanding) and ASR | **opt-in, and wired into the reply path** (`vision.enabled`, `speech.enabled`): an inbound image becomes `[image: …]` and a voice message becomes `[voice transcript: …]` **as user content**, before the chat model sees them. A down or unconfigured provider costs the caption, never the answer, and nothing is invented in its place (media 73, speech 67, and 14 wiring checks in `tests/relay_test.mjs`). No hosted vision or ASR provider has been called from this repository, so those integrations stay unverified. |
 | Satori adapter (official-bot route) | wired: `"platform": "satori"` selects it, inbound events arrive over the adapter's own WebSocket stream through the same pipeline (allowlist, wake gate, limiter, debouncer), and the HTTP route answers **501 with a reason** instead of a misleading 401. 32 offline checks plus ingest assertions in `tests/relay_test.mjs`. **Never spoken to a real Satori server** from here. |
-| wake policy, rate limits, burst merging | works; 52 checks in `tests/policy_test.mjs` — unaddressed group chatter costs nothing, a burst of three messages becomes one model call, repeated failures back off |
+| wake policy, rate limits, burst merging | works; 53 checks in `tests/policy_test.mjs` — unaddressed group chatter costs nothing, a burst of three messages becomes one model call, repeated failures back off |
 | `dsh-onebot-bridge/` — Harness plugin | working, 44 checks pass; route confirmed live on a running Harness |
 | Gateway wiring to LuckyLilliaBot v9.0.13 | installed and configured, event signing verified against the gateway's own source |
 | **End-to-end with a real QQ account** | **blocked**: logging a personal QQ number into any supported gateway requires a signing-service Auth Token, which is an external account we cannot obtain from here |
@@ -172,7 +172,7 @@ node .bridge-test/harness.mjs     # 56 checks: auth both ways, size cap, allowli
                                   # busy queue, reply shape, truncation, data.text segments,
                                   # silent error turns, unset-preset warning
 node tests/outbound_test.mjs      # 36 checks: segment parsing, media-root confinement, traversal, urls
-node tests/policy_test.mjs        # 52 checks: wake decisions, dedupe, listen windows, debouncing,
+node tests/policy_test.mjs        # 53 checks: wake decisions, dedupe, listen windows, debouncing,
                                   # rate limits and cooldowns, webhook signature forms
 node tests/relay_test.mjs         # 139 checks: guards, wake policy, dedupe, self-echo, /listen, pairing
                                   # codes, chunk splitting, usage counters — all offline
