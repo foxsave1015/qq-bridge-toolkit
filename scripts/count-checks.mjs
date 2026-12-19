@@ -160,6 +160,27 @@ if (existsSync(quality)) {
   if (readmeRate && readmeRate !== rate) problems.push(`README.md quotes a ${readmeRate}% kill rate; the measured rate is ${rate}%`)
 }
 
+// The assertion-strength audit is a number like any other: quality.md quoted "905 parsed checks" long after
+// the suites had grown past it (a reviewer's audit parsed 1048), and the CLAIM pattern above cannot see it —
+// "parsed" sits between the number and the noun. Run the audit, hold the doc to it.
+if (existsSync(quality)) {
+  const audit = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'audit-assertions.mjs')], { encoding: 'utf8', timeout: 120_000 })
+  const totalLine = audit.stdout.match(/TOTAL (\d+) checks parsed, (\d+) flagged weak/)
+  if (!totalLine) {
+    problems.push('scripts/audit-assertions.mjs produced no TOTAL line (it probably crashed): no parsed count to check')
+  } else {
+    const parsed = Number(totalLine[1])
+    const flagged = Number(totalLine[2])
+    console.log(`assertion audit: ${parsed} parsed, ${flagged} flagged weak`)
+    const doc = readFileSync(quality, 'utf8')
+    const claim = doc.match(/Current result on (\d+) parsed checks:\s*\*\*(\d+)\s+flagged\*\*/)
+    if (!claim) problems.push('docs/quality.md does not state the audit result in the checked form ("Current result on N parsed checks: **M flagged**")')
+    else if (Number(claim[1]) !== parsed || Number(claim[2]) !== flagged) {
+      problems.push(`docs/quality.md states ${claim[1]} parsed / ${claim[2]} flagged; the audit measures ${parsed} / ${flagged}`)
+    }
+  }
+}
+
 // The About text on GitHub is a claim like any other. It lives on the server, so nothing in this repository
 // has ever compared it to a measurement - which is how "1021 offline checks" sat in the description for
 // several releases after the suites had moved past it. Opt in with --remote (network) and CI runs it.
