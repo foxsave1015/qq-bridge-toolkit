@@ -4,6 +4,16 @@ All notable changes to this repository. Dates are ISO 8601. The bridge follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and semantic versioning; the relay is versioned
 alongside it because the two share one test suite.
 
+## [1.8.2] - 2026-12-20
+
+### Fixed
+- **count-checks now holds the assertion-audit numbers too.** `docs/quality.md` quoted "905 parsed
+  checks" while the audit actually parses 1048 — a reviewer's run caught the gap. The existing CLAIM
+  pattern could not see it: the word "parsed" sits between the number and the noun. The script now runs
+  `audit-assertions.mjs` and compares the doc's "Current result on N parsed checks: **M flagged**" line
+  against the live output, the same way it already checks the mutation kill rate. quality.md updated to
+  1048 / 0, measured.
+
 ## [1.8.1] - 2026-12-19
 
 ### Fixed
