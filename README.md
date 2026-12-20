@@ -6,7 +6,7 @@
 >
 > Automating a personal QQ account violates Tencent's terms of service and can get the account restricted or
 > permanently banned. Three gateways in this ecosystem were shut down or archived in 2026, one after a legal
-> letter. This code is substantially **AI-assisted**; its claims are backed by 1087 reproducible offline
+> letter. This code is substantially **AI-assisted**; its claims are backed by 1108 reproducible offline
 > checks and mutation testing rather than by being finished software. Use a throwaway account, read
 > **[DISCLAIMER.md](DISCLAIMER.md)** first, and do not run this if that risk is not yours to take.
 
@@ -20,7 +20,7 @@ Everything here is local-first: the model endpoint, the transcripts, and the tok
 
 | Piece | State |
 |---|---|
-| `qq-bot/qq_relay.mjs` — DSH-free relay | working; 1087 offline Node checks across 15 suites in this repository, plus 299 Python tests in the separate [bilibili-toolkit](https://github.com/foxsave1015/bilibili-toolkit) — and at start-up it verifies `llm.model` against the endpoint's `/models` catalogue (`modelProbe`, default on), because probing the local engine found that an unknown model returns HTTP 200 with a fabricated answer |
+| `qq-bot/qq_relay.mjs` — DSH-free relay | working; 1108 offline Node checks across 16 suites in this repository, plus 299 Python tests in the separate [bilibili-toolkit](https://github.com/foxsave1015/bilibili-toolkit) — and at start-up it verifies `llm.model` against the endpoint's `/models` catalogue (`modelProbe`, default on), because probing the local engine found that an unknown model returns HTTP 200 with a fabricated answer. On the Anthropic Messages route (`llm.api: "anthropic"`, DeepSeek's account channel) the probe is skipped: that listing rejects the account token, so probing it would only log a false warning |
 | rich replies (image / sticker / quote / mention / voice / video / file) | works; confined by a media-root whitelist, 36 parser checks |
 | platform adapter layer | works; `qq-bot/core/bus.mjs` defines the contract and enforces declared capabilities. `config.platform` selects the adapter — onebot11 (QQ webhook), satori (QQ official bot, WebSocket), telegram (webhook **or** long-poll, which the relay now drives on an interval and can stop). An unknown platform name is a start-up error that lists the valid ones. Telegram has 181 offline checks; it has **never round-tripped to the real Bot API** here, so those are contract evidence, not service evidence |
 | per-chat personas, model routing, long-term memory, scheduler | implemented, covered offline, and **called by the relay** (personas 64, routes 44, memory 115, schedule 174); every message the relay answers runs through the wake gate and the limiter |
@@ -29,9 +29,9 @@ Everything here is local-first: the model endpoint, the transcripts, and the tok
 | wake policy, rate limits, burst merging | works; 53 checks in `tests/policy_test.mjs` — unaddressed group chatter costs nothing, a burst of three messages becomes one model call, repeated failures back off |
 | `dsh-onebot-bridge/` — Harness plugin | working, 44 checks pass; route confirmed live on a running Harness |
 | Gateway wiring to LuckyLilliaBot v9.0.13 | installed and configured, event signing verified against the gateway's own source |
-| **End-to-end with a real QQ account** | **blocked**: logging a personal QQ number into any supported gateway requires a signing-service Auth Token, which is an external account we cannot obtain from here |
+| **End-to-end with a real QQ account** | **measured once** (2026-12-20, on this machine): a logged-in real account, through a locally installed gateway, into the relay, out to DeepSeek's account channel and back — one private-chat round trip at 796 ms. The signing-service route is still unwalked: LuckyLilliaBot needs an Auth Token that is an external account. This run used a different gateway already installed here; its upstream has stopped shipping, so it works today and promises nothing about tomorrow |
 
-The last line is the whole remaining distance. Everything up to it has been executed and measured.
+Everything up to that line has been executed and measured; the signing-service route is the distance that remains.
 
 ## What the bot can and cannot send
 
@@ -74,10 +74,15 @@ they cannot be renamed or moved without re-linking. See [CONTRIBUTING.md](CONTRI
   `PATH`, copy `scripts/local.example.ps1` to `scripts/local.ps1` and set `NODE_BIN` there; `local.ps1` is
   gitignored so per-machine paths never land in the repository.
 - An OpenAI-compatible chat endpoint. Tested against a local llama.cpp-style server on
-  `http://127.0.0.1:8080/v1`.
-- A OneBot 11 gateway that still ships releases. As of 2026-12 this means **LuckyLilliaBot** (formerly
+  `http://127.0.0.1:8080/v1`. Or set `llm.api: "anthropic"` for an Anthropic Messages endpoint —
+  DeepSeek's account channel (`https://api.deepseek.com/anthropic`, `x-dsh-auth-token` header) is
+  measured working; the config shape is in `docs/qq-setup.md`, step 2.
+- A OneBot 11 gateway. As of 2026-12 the only one still shipping releases is **LuckyLilliaBot** (formerly
   LLOneBot). NapCat ended, SnowLuma was taken private under a Tencent legal letter, and SnowCat was
   archived three days after it opened — details and evidence in [docs/findings.md](docs/findings.md).
+  Ended upstream does not mean dead on your disk: the measured real-account round trip in the status
+  table went through a NapCat install that was already on this machine. It works today; do not plan
+  around it working next year.
 - For the Harness route: DeepSeek Harness Desktop or CLI with a profile you can patch.
 
 ## Packages
@@ -88,7 +93,7 @@ Three archives on every [release](https://github.com/foxsave1015/qq-bridge-toolk
 |---|---|---|
 | **easy**(懒人包) | the relay, the scripts, and a Chinese first-read guide (`SETUP.md`) | you want to run it, not read a repository |
 | **lite** | same payload, English guide | you want to run it and will read the docs |
-| **full** | the whole tree including the 13 test suites and the Harness bundles | you want to verify the claims yourself |
+| **full** | the whole tree including the 16 test suites and the Harness bundles | you want to verify the claims yourself |
 
 All three are built by `node scripts/build-release.mjs` from this repository, refuse to publish if a document
 is missing or a binary sneaks in, and are byte-reproducible under a pinned `--stamp`. Unpack what you download
@@ -140,7 +145,7 @@ bounded buffer and handed to the model on the next wake, so the bot still knows 
 | File | Purpose |
 |---|---|
 | `qq-bot/relay.config.json` | listen host/port, gateway URL, `allowFrom`, model endpoint and id, `systemPrompt`, reply cap. Gitignored; keep the example committed. |
-| `ONEBOT_TOKEN` (env) or a `.env` file | the shared secret. Looked up in this order: `QQ_TOOLKIT_ENV`, `envFile` from the config, `qq-bot/.env`, `~/.env`, `~/.dsh/.env` — so an install without the DSH framework needs nothing but one of the first three. It is both the bearer value the relay sends and the HMAC-SHA1 key the gateway signs webhook bodies with. Never put it in a config file that gets committed. |
+| `ONEBOT_TOKEN` (env) or a `.env` file | the shared secret. Looked up in this order: `QQ_TOOLKIT_ENV`, `envFile` from the config, `qq-bot/.env`, `~/.env`, `~/.dsh/.env` — so an install without the DSH framework needs nothing but one of the first three. It is both the bearer value the relay sends and the HMAC-SHA1 key the gateway signs webhook bodies with. At start-up every variable in those files is also seeded into the environment (the real environment always wins), so model credentials like `DEEPSEEK_ACCOUNT_TOKEN` can live there too. Never put secrets in a config file that gets committed. |
 | `vendor/llbot/bin/llbot/data/instances/default/plugins.json` | the gateway side, written by `scripts/set-ob11-token.mjs`. |
 
 Two inbound auth forms are accepted, because real gateways differ: `Authorization: Bearer <token>`, and
@@ -163,7 +168,7 @@ CI sets the PATH itself, which is exactly why a documented command can pass in C
 
 
 The suite is measured, not just counted. `npm run test:mutation` breaks the source on purpose and requires
-the tests to go red; the current kill rate is **100% (42 of 42 mutants)**, and `docs/quality.md` explains
+the tests to go red; the current kill rate is **100% (53 of 53 mutants)**, and `docs/quality.md` explains
 what it took to get there — including the one mutant that had to be replaced because no suite could ever
 have killed it. That process found 38%-coverage claims, an OR-assertion that masked dead
 code, and four shipped bugs — read it before trusting any green badge here.
@@ -175,7 +180,7 @@ node .bridge-test/harness.mjs     # 56 checks: auth both ways, size cap, allowli
 node tests/outbound_test.mjs      # 36 checks: segment parsing, media-root confinement, traversal, urls
 node tests/policy_test.mjs        # 53 checks: wake decisions, dedupe, listen windows, debouncing,
                                   # rate limits and cooldowns, webhook signature forms
-node tests/relay_test.mjs         # 139 checks: guards, wake policy, dedupe, self-echo, /listen, pairing
+node tests/relay_test.mjs         # 142 checks: guards, wake policy, dedupe, self-echo, /listen, pairing
                                   # codes, chunk splitting, usage counters — all offline
 python tests/bundle_check.py dsh-onebot-bridge
 

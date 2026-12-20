@@ -16,7 +16,7 @@ node scripts/check-sign-token.mjs    # does a signing-service Auth Token actuall
 ### 1. Assertion-strength audit
 
 Heuristic scan of every `check()` call for forms that cannot fail meaningfully (`check(x, true)`,
-exists-only comparisons, `length > 0` as the whole claim). Current result on 1048 parsed checks: **0
+exists-only comparisons, `length > 0` as the whole claim). Current result on 1069 parsed checks: **0
 flagged**. Treat that as the floor, not the ceiling — the script admits in its own output that it is a
 heuristic, and it found one such bug in this repository's history (a literal `check('…', true)` that
 passed unconditionally, since removed).
@@ -26,7 +26,7 @@ passed unconditionally, since removed).
 Semantic changes are applied to a scratch copy of the tree (guards removed, clamps dropped, comparisons
 flipped, off-by-one introduced), and each mutant must be caught by the relevant suite.
 
-Latest run: **42 mutants applied, 42 killed, 0 survived (100% kill rate), 0 patterns stale.**
+Latest run: **53 mutants applied, 53 killed, 0 survived (100% kill rate), 0 patterns stale.**
 
 The first measurement of this number was **38%**. The gap was real and it was damning:
 
@@ -89,9 +89,11 @@ Recorded because "it passed CI" was the claim being made at the time:
 
 ## What is still not proven
 
-- No real QQ round trip has ever happened: personal-QQ login through every currently shipped gateway
-  requires a signing-service Auth Token, which is an external account. Everything above is verified
-  against a mock gateway and a scripted model server.
+- One real QQ round trip has happened (2026-12-20): a logged-in account on a locally installed gateway,
+  through the relay, out to DeepSeek's account channel and back, 796 ms measured. One trip is not a
+  soak test — nothing here claims long-run stability on a real account. The signing-service route
+  (LuckyLilliaBot's Auth Token) is still unwalked, and the offline suites still run against a mock
+  gateway and a scripted model server.
 - The Telegram adapter has never spoken to the real Bot API.
 - Vision, TTS and ASR are provider abstractions tested against injected fetches; no provider has been
   called for real, and QQ voice in particular needs silk transcoding that is not implemented.

@@ -121,6 +121,12 @@ jobs:
         # No --real here: CI has nothing on 127.0.0.1:8080. Add it in a self-hosted runner job if you have
         # a model endpoint there, and expect the latency line in the output.
 
+      - name: LLM protocol suite (offline, scripted server asserts both wire shapes)
+        shell: bash
+        run: node tests/llm_test.mjs
+        # OpenAI and Anthropic request/response shapes, the thinking-block exclusion and the retry rules.
+        # No endpoint is contacted: the server is a local fake that records what it was sent.
+
       - name: Check that documented totals match measured totals
         shell: bash
         run: node scripts/count-checks.mjs

@@ -45,6 +45,34 @@ export function envFileCandidates (config = {}) {
   return list
 }
 
+// readToken only fetches the gateway token; the model key is resolved from process.env, so variables
+// that live in an env file (an account grant, say) must be seeded into the environment at start-up.
+// The real environment always wins — a file never overrides what the operator exported. First file
+// carrying a variable wins, matching readToken's walk. Returns only the keys it actually seeded;
+// values are never logged.
+export function loadEnvIntoProcess (config = {}) {
+  const seen = new Set()
+  const seeded = []
+  for (const file of envFileCandidates(config)) {
+    let text
+    try { text = readFileSync(file, 'utf8') } catch { continue }
+    for (const line of text.split(/\r?\n/)) {
+      const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line)
+      if (!match) continue
+      const [, name, raw] = match
+      if (seen.has(name)) continue
+      seen.add(name)
+      if (process.env[name] !== undefined) continue
+      let value = raw.trim()
+      if (value.length >= 2 && ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))) value = value.slice(1, -1)
+      if (!value) continue
+      process.env[name] = value
+      seeded.push(name)
+    }
+  }
+  return seeded
+}
+
 export const DEFAULTS = {
   platform: 'onebot11',
   listenHost: '127.0.0.1',
@@ -546,10 +574,17 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
   // a host without /models is not the same situation as a host that lists models and does not list yours.
   async function probeModel () {
     if (!config.modelProbe) { state.model.verified = 'disabled'; return state.model }
+    if (config.llm.api === 'anthropic') {
+      // Account grants are scoped to /messages — the catalogue refuses them (measured: 401), so a
+      // probe here would only ever log noise. The first real reply verifies the model name instead.
+      state.model.verified = 'skipped-anthropic'
+      logger.info('relay: anthropic account channel exposes no readable catalogue; skipping the model probe')
+      return state.model
+    }
     const target = String(config.llm.model || '')
     try {
+      const key = resolveApiKey(config.llm)
       const url = new URL('models', String(config.llm.baseURL).endsWith('/') ? config.llm.baseURL : `${config.llm.baseURL}/`)
-      const key = resolveApiKey(config)
       const response = await fetch(url, { headers: key ? { authorization: `Bearer ${key}` } : {}, signal: AbortSignal.timeout(8000) })
       if (!response.ok) {
         state.model.verified = 'unknown'
@@ -775,11 +810,15 @@ export function startServer (relay, log = console) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
   const config = loadConfig()
+  // Seed env-file variables before anything resolves a key: the model credential may live in the
+  // env file rather than the shell. Only key names are logged, never values.
+  const seeded = loadEnvIntoProcess(config)
+  if (seeded.length) console.log(`relay: loaded ${seeded.length} variable(s) from env files: ${seeded.join(', ')}`)
   if (process.argv.includes('--check')) {
     const token = readToken(config)
     const masked = JSON.parse(JSON.stringify(config))
     masked.token = token ? `<${token.length} chars>` : '<missing>'
-    const key = resolveApiKey(config)
+    const key = resolveApiKey(config.llm)
     masked.llm.apiKey = key ? `<${key.length} chars>` : '<none>'
     masked.llm.apiKeyEnv = config.llm.apiKeyEnv || '<unset>'
     console.log(JSON.stringify(masked, null, 2))

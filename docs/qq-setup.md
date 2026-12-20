@@ -37,13 +37,36 @@ cp qq-bot/relay.config.example.json qq-bot/relay.config.json
 | `listenHost` / `listenPort` | Keep `127.0.0.1`. The gateway posts here. Default 3200, fixed — unlike a Harness web server, which takes a random port per launch. |
 | `onebotUrl` | The gateway's OneBot 11 HTTP server, default `http://127.0.0.1:3000`. `send_msg` goes here. |
 | `allowFrom` | Start empty. Send yourself one message, read `ignored message from private:123456` in the log, put that id here. Format `private:<qq>` / `group:<qq>`. |
-| `llm.model` / `llm.baseURL` | Your OpenAI-compatible endpoint. |
-| `llm.reasoningEffort` | Set `"none"` for chat. Measured on the local 125B: without it, 200 completion tokens went entirely to `reasoning_content` and `content` came back empty; with it, 0 reasoning tokens and a 1.4 s reply. |
+| `llm.model` / `llm.baseURL` | Your OpenAI-compatible endpoint — or the Anthropic route below. |
+| `llm.api` | `"openai"` (default) or `"anthropic"`. DeepSeek's account channel speaks Anthropic Messages at `https://api.deepseek.com/anthropic` and authenticates with the account grant in an `x-dsh-auth-token` header, not a Bearer API key (a Bearer key against that host answers 401). |
+| `llm.authStyle` / `llm.apiKeyEnv` | For the account channel: `"x-dsh-auth-token"` plus the env var holding the grant token. Env-file variables are loaded into the environment at start-up, so the token can sit in `.env` next to `ONEBOT_TOKEN`. `llm.clientPlatform` / `llm.clientVersion` are sent as client identity headers. |
+| `llm.maxTokens` | Thinking models spend budget on reasoning before any text: measured on `deepseek-flash`, a 20-token budget returned an empty answer (all thinking), 500 returned text. Give thinking models ≥500. |
+| `llm.reasoningEffort` | OpenAI route only. Set `"none"` for chat. Measured on the local 125B: without it, 200 completion tokens went entirely to `reasoning_content` and `content` came back empty; with it, 0 reasoning tokens and a 1.4 s reply. |
 | `systemPrompt` | The entire personality. Nothing else is added — that is the point of the relay. |
 | `mediaRoots` / `stickerDirs` | Directories the model may pull images from. A path outside them is refused and logged — this is what stops a steered model from making the account upload local files. |
 | `quoteReplies` | `group` (default), `always`, or `never`: adds a reply segment referencing the inbound message id. |
 | `allowImageUrls` | Whether `[image: https://…]` is accepted. Default true. |
 | `maxReplyChars` | Reply truncation, default 600. |
+
+For DeepSeek's account channel, the `llm` block looks like this (the grant token lives in `.env`, never in
+the config):
+
+```json
+"llm": {
+  "api": "anthropic",
+  "baseURL": "https://api.deepseek.com/anthropic",
+  "model": "deepseek-flash",
+  "apiKeyEnv": "DEEPSEEK_ACCOUNT_TOKEN",
+  "authStyle": "x-dsh-auth-token",
+  "clientPlatform": "desktop-win",
+  "clientVersion": "1.0.0",
+  "maxTokens": 800,
+  "timeoutMs": 60000
+}
+```
+
+`reasoningEffort` is OpenAI-only and ignored on this route; the `/models` probe is skipped because the
+catalogue refuses the account token.
 
 ## 3. One shared token
 
@@ -103,5 +126,6 @@ Checklist:
 
 LuckyLilliaBot's built-in `builtin:qq-official` adapter needs no Auth Token, but it means: an app
 registration on QQ's open platform, a 5-minute passive reply window in groups, a reduced message feature
-set, and **Satori on port 5600 instead of OneBot 11**. The relay speaks OneBot 11 today; a Satori adapter
-for it is not written.
+set, and **Satori on port 5600 instead of OneBot 11**. The relay does have a Satori adapter now
+(`"platform": "satori"`, 32 offline checks), but it has never spoken to a real Satori server from here —
+treat that route as contract-tested, not service-proven.

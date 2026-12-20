@@ -60,6 +60,17 @@ const MUTATIONS = [
   { group: 'gateway', file: 'scripts/gateway-dialect.mjs', find: "match: /^(lonebot|llonebot|luckylillia|llbot)/i", replace: "match: /^llbot/i", note: 'the legacy LLOneBot marker stops matching the gateway that still sends it' },
   { group: 'gateway', file: 'scripts/gateway-dialect.mjs', find: "signsEvents: known ? known.signsEvents : null", replace: "signsEvents: true", note: 'an unsigned gateway is reported as signing its events' },
   { group: 'gateway', file: 'scripts/gateway-dialect.mjs', find: "if (version.json === null || status.json?.retcode === undefined)", replace: "if (false)", note: 'a proxy answering HTML is classified as a gateway' },
+  { group: 'llm', file: 'qq-bot/llm.mjs', find: "blocks.filter(block => block?.type === 'text').map(block => String(block.text ?? ''))", replace: "blocks.map(block => String(block.text ?? block.thinking ?? ''))", note: 'thinking scratchpads leak into the reply' },
+  { group: 'llm', file: 'qq-bot/llm.mjs', find: 'if (!parsed.text) {', replace: 'if (false) {', note: 'an empty answer is sent instead of failing closed' },
+  { group: 'llm', file: 'qq-bot/llm.mjs', find: "if (llm.authStyle === 'x-dsh-auth-token') headers['x-dsh-auth-token'] = key", replace: "if (false) headers['x-dsh-auth-token'] = key", note: 'the account token header is never sent' },
+  { group: 'llm', file: 'qq-bot/llm.mjs', find: "if (last && last.role === role) last.content += '\\n' + text", replace: "if (false) last.content += '\\n' + text", note: 'consecutive same-role messages stop merging' },
+  { group: 'llm', file: 'qq-bot/llm.mjs', find: "if (message.role === 'system') { system.push(text); continue }", replace: "if (false) { system.push(text); continue }", note: 'system prompts leak into the messages array' },
+  { group: 'llm', file: 'qq-bot/llm.mjs', find: 'if (response.status === 429 || response.status >= 500) {', replace: 'if (response.status >= 500) {', note: '429 stops being retried' },
+  { group: 'llm', file: 'qq-bot/llm.mjs', find: "if (error.name === 'AbortError') {", replace: 'if (false) {', note: 'a timeout is no longer reported as a timeout' },
+  { group: 'llm', file: 'qq-bot/llm.mjs', find: 'if (llm.apiKeyEnv && process.env[llm.apiKeyEnv]) return process.env[llm.apiKeyEnv]', replace: 'if (false) return process.env[llm.apiKeyEnv]', note: 'the environment stops winning over the inline key' },
+  { group: 'relay', file: 'qq-bot/qq_relay.mjs', find: "if (config.llm.api === 'anthropic') {", replace: 'if (false) {', note: 'the anthropic probe skip is removed, so the account token gets sent to /models' },
+  { group: 'env', file: 'qq-bot/qq_relay.mjs', find: 'if (process.env[name] !== undefined) continue', replace: 'if (false) continue', note: 'env files overwrite the real environment' },
+  { group: 'env', file: 'qq-bot/qq_relay.mjs', find: 'if (seen.has(name)) continue', replace: 'if (false) continue', note: 'the first env file stops winning' },
 ]
 
 const SUITES = {
@@ -67,7 +78,7 @@ const SUITES = {
   relay: 'tests/relay_test.mjs', adapter: 'tests/relay_test.mjs', commands: 'tests/relay_test.mjs',
   memory: 'tests/memory_test.mjs', schedule: 'tests/schedule_test.mjs', telegram: 'tests/telegram_test.mjs',
   routes: 'tests/routes_test.mjs', personas: 'tests/personas_test.mjs', satori: 'tests/satori_test.mjs',
-  gateway: 'tests/gateway_test.mjs',
+  gateway: 'tests/gateway_test.mjs', llm: 'tests/llm_test.mjs', env: 'tests/env_location_test.mjs',
 }
 
 const only = process.argv[2]

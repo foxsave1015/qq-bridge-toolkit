@@ -4,6 +4,31 @@ All notable changes to this repository. Dates are ISO 8601. The bridge follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and semantic versioning; the relay is versioned
 alongside it because the two share one test suite.
 
+## [1.8.3] - 2026-12-20
+
+### Added
+- **The relay speaks DeepSeek's account channel.** `llm.api: "anthropic"` switches the wire protocol to
+  Anthropic Messages (`/messages`, system prompt hoisted to a top-level field, consecutive same-role turns
+  merged, thinking blocks kept out of the reply). The account grant rides in `x-dsh-auth-token` — a Bearer
+  key against that host answers 401, measured. `deepseek-flash` is a thinking model: a 20-token budget came
+  back all-thinking and empty, 500 came back with text, so the example config gives it room. The `/models`
+  catalogue probe is skipped on this route (`verified: "skipped-anthropic"`), because the listing endpoint
+  does not accept the account token either.
+- **`tests/llm_test.mjs`**: both wire shapes asserted against a local fake that records what it was sent —
+  headers, system extraction, role merge, thinking exclusion, empty-answer fail-closed, 401 no-retry with
+  the token kept out of the error, 429 retry on both protocols, timeout no-retry, key resolution. Wired
+  into `npm test` and CI.
+- Env-file variables are seeded into the environment at start-up (the real environment always wins, first
+  file wins), so `DEEPSEEK_ACCOUNT_TOKEN` can live next to `ONEBOT_TOKEN` in `.env`.
+
+### Fixed
+- `resolveApiKey(config)` in the model probe read the wrong object; it is `resolveApiKey(config.llm)` now.
+- `watch_test.mjs` inherited the live config's protocol and drifted when the machine switched to the
+  anthropic route; the test pins `api: 'openai'` so it stays about watching, not about the wire.
+- The mutation table grew from 42 to 53 patterns: thinking-leak, empty-answer, account header, role merge,
+  system hoist, 429 retry, timeout branch, env precedence, probe skip, and the two env-loader guards. All
+  killed.
+
 ## [1.8.2] - 2026-12-20
 
 ### Fixed
