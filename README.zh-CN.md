@@ -1,12 +1,13 @@
 # QQ Toolkit（中文）
 
 把 QQ 账号接到你自己跑的对话模型上：入站是一个 OneBot 11 webhook，每个 QQ 会话对应一段对话，回复发回同一个
-会话。模型侧是**任意 OpenAI 兼容端点**——本地的 llama.cpp / Ollama / vLLM / LM Studio，或者云端的 DeepSeek、
-OpenAI 等，接入与模型完全解耦。仓库里另外提供一条可选路线：用 DeepSeek Harness 插件跑同一个网关
+会话。模型侧默认是**任意 OpenAI 兼容端点**——本地的 llama.cpp / Ollama / vLLM / LM Studio，或者云端的 DeepSeek、
+OpenAI 等，接入与模型完全解耦；`llm.api: "anthropic"` 另走 Anthropic Messages 协议，DeepSeek 的账号渠道
+（`x-dsh-auth-token` 认证）就讲这个。仓库里另外提供一条可选路线：用 DeepSeek Harness 插件跑同一个网关
 （`dsh-onebot-bridge/`）。
 
 ```
-QQ 账号  <->  任意 OneBot 11 网关  <->  qq-bot/qq_relay.mjs  <->  任意 OpenAI 兼容端点
+QQ 账号  <->  任意 OneBot 11 网关  <->  qq-bot/qq_relay.mjs  <->  OpenAI 兼容端点 / Anthropic Messages 端点
 ```
 
 数据默认留在本机：模型端点、聊天记录、token 都在你自己的机器上——除非你把 `llm.baseURL` 写成云端地址，那时
@@ -18,12 +19,12 @@ QQ 账号  <->  任意 OneBot 11 网关  <->  qq-bot/qq_relay.mjs  <->  任意 O
 
 | 部件 | 状态 |
 |---|---|
-| `qq-bot/qq_relay.mjs` — 不依赖 Harness 的 relay | 可用；本仓库 15 个套件共 **1087 项离线检查**（脚本化模型服务 + 模拟网关），另有变异测试与断言强度审计，真实本地模型实测往返约 0.5 s |
+| `qq-bot/qq_relay.mjs` — 不依赖 Harness 的 relay | 可用；本仓库 16 个套件共 **1108 项离线检查**（脚本化模型服务 + 模拟网关），另有变异测试与断言强度审计；真号经 DeepSeek 账号渠道实测一次往返 796 ms |
 | `dsh-onebot-bridge/` — Harness 插件 | 可用；`.bridge-test/harness.mjs` **56 项全过**，路由在运行中的 Harness 上确认过 |
 | 网关接线（LuckyLilliaBot v9.0.13） | 已安装并配置；事件签名是对照网关自己的源码验证的 |
-| **真实 QQ 账号的端到端** | **未打通**：任何受支持网关登录个人 QQ 都需要签名服务的 Auth Token，那是我们无法从本机获取的外部账号 |
+| **真实 QQ 账号的端到端** | **已实测一次**（2026-12-20，本机）：已登录的真号经本机安装的网关走 relay 到 DeepSeek 账号渠道再发回，私聊往返实测 796 ms。签名服务路线仍未走通——LuckyLilliaBot 登录个人 QQ 要的 Auth Token 是外部账号；这次用的是本机已有的另一款网关安装，上游已停更，能用但不保证明天还能用 |
 
-最后一行就是剩下的全部距离。到那之前的每一步都执行过、量过。
+到这一步为止的每一步都执行过、量过；签名服务那条路线的距离还在。
 
 （这些数字由 `npm run test:counts` 实测后写入：该脚本重跑全部套件,任何文档中的数字与实测不符就让构建失败。中文文档此前停在项目最初几天的 24 项,正是这种漂移的实例。）
 
@@ -58,7 +59,8 @@ QQ 账号  <->  任意 OneBot 11 网关  <->  qq-bot/qq_relay.mjs  <->  任意 O
 - **不能登录个人 QQ 而不提供签名服务 Auth Token。** `direct` 与 `native` 两种模式都要它，来自网关自己的签名
   服务（`cf` 线路是 `auth.luckylillia.com`，`china` 线路是 `llbot.wumiao.wang`）。本仓库里没有任何东西可以替代它。
   拿不到就走 LuckyLilliaBot 内置的官方号适配器（`docs/qq-setup.md` 第 6 步），代价是 Satori 端口 5600 而不是
-  OneBot 11——relay 目前只讲 OneBot 11，Satori 适配器没写。
+  OneBot 11。relay 现在带 Satori 适配器（`"platform": "satori"`），它的离线套件是 32 项检查，但没对真实
+  Satori 服务器跑过——那条路线是契约验证，不是服务验证。
 - **不能靠本仓库拿到网关。** 这里没有 QQ 客户端、没有协议实现、没有签名服务。
 
 ## 目录结构
@@ -87,10 +89,13 @@ link 并重启 Harness。见 [CONTRIBUTING.md](CONTRIBUTING.md)。
   `scripts/local.example.ps1` 复制成 `scripts/local.ps1` 并设 `NODE_BIN`；`local.ps1` 已被 gitignore，本机路径
   不会进仓库。
 - 一个 OpenAI 兼容端点。实测过的是本地的 `http://127.0.0.1:8080/v1`；云端只是换个 `baseURL` 加一个 key
-  （`llm.apiKey` 或 `llm.apiKeyEnv` 指向的环境变量）。
-- 一个还在发版的 OneBot 11 网关。截至 2026-12，只剩 **LuckyLilliaBot**（原 LLOneBot）还在发：NapCat 已停
+  （`llm.apiKey` 或 `llm.apiKeyEnv` 指向的环境变量）。Anthropic Messages 端点设 `llm.api: "anthropic"`——
+  DeepSeek 账号渠道（`https://api.deepseek.com/anthropic`，`x-dsh-auth-token` 头）已实测打通，配置见
+  `docs/qq-setup.md` 第 2 步。
+- 一个 OneBot 11 网关。截至 2026-12，还在发版的只剩 **LuckyLilliaBot**（原 LLOneBot）：NapCat 已停
   （2026-11-12），SnowLuma 在腾讯律师函后转私（2026-11-09），SnowCat 上线三天后归档——证据与细节见
-  [docs/findings.md](docs/findings.md)。
+  [docs/findings.md](docs/findings.md)。停更不等于立刻不能用：状态表里那次真号往返，走的就是本机早先
+  装好的 NapCat。能用一天算一天，别指望它长期活着。
 - 走 Harness 路线还需要：DeepSeek Harness Desktop 或 CLI，以及一个你能改的 profile。
 
 ## 快速开始
@@ -134,7 +139,7 @@ node scripts/set-ob11-token.mjs
 | 文件 | 用途 |
 |---|---|
 | `qq-bot/relay.config.json` | 监听地址/端口、网关 URL、`allowFrom`、模型端点与 id、`systemPrompt`、回复长度上限。已 gitignore，仓库里只保留 example。 |
-| `ONEBOT_TOKEN`（环境变量）或某个 `.env` 文件 | 那个共享密钥。按这个顺序找：`QQ_TOOLKIT_ENV`、配置里的 `envFile`、`qq-bot/.env`、`~/.env`、`~/.dsh/.env`——没装 DSH 框架的机器用前三条里任意一条就行。它既是 relay 发出的 bearer 值，也是网关给 webhook 体做 HMAC-SHA1 时用的 key。绝不要放进会被提交的配置文件。 |
+| `ONEBOT_TOKEN`（环境变量）或某个 `.env` 文件 | 那个共享密钥。按这个顺序找：`QQ_TOOLKIT_ENV`、配置里的 `envFile`、`qq-bot/.env`、`~/.env`、`~/.dsh/.env`——没装 DSH 框架的机器用前三条里任意一条就行。它既是 relay 发出的 bearer 值，也是网关给 webhook 体做 HMAC-SHA1 时用的 key。启动时这些文件里的所有变量也会灌进环境（真实环境永远优先，先出现的文件优先），所以 `DEEPSEEK_ACCOUNT_TOKEN` 这类模型凭据可以和它放同一个文件。绝不要放进会被提交的配置文件。 |
 | `vendor/llbot/bin/llbot/data/instances/default/plugins.json` | 网关侧，由 `scripts/set-ob11-token.mjs` 写入。 |
 
 入站接受两种鉴权形式，因为真实网关做法不同：`Authorization: Bearer <token>`，以及
@@ -145,7 +150,7 @@ node scripts/set-ob11-token.mjs
 
 ```sh
 node .bridge-test/harness.mjs    # 56 项：两种鉴权、体积上限、白名单、按会话分桶、忙队列、回复形状、截断、data.text 段、错误回合短告警、未设预设的启动提醒
-node tests/relay_test.mjs        # 139 项：同样的护栏，外加脚本化模型服务下的完整往返与重试策略
+node tests/relay_test.mjs        # 142 项：同样的护栏，外加脚本化模型服务下的完整往返与重试策略
 node tests/relay_test.mjs --real # 额外对配置的 real model 做一次真实中文往返（需要能连上的端点）
 node tests/relay_handshake.mjs   # 向正在运行的 relay 投递一个真实签名的 OneBot 11 事件
 python tests/bundle_check.py dsh-onebot-bridge

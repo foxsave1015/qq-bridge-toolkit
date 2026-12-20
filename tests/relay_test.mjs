@@ -445,6 +445,20 @@ console.log('\n22) the model name is verified against the endpoint, because a wr
     token: TOKEN, log: quiet,
   })
   check('the probe is opt-out and reports disabled without touching the network', (await offRelay.probeModel()).verified === 'disabled', offRelay.stats().modelVerified)
+
+  // Account grants cannot read the catalogue (measured against the live host: 401), so the probe
+  // must not even dial. Point it at a closed port: any network attempt would land in the catch and
+  // report 'unknown', which makes 'skipped-anthropic' proof that nothing was sent.
+  const anthLogs = []
+  const anthRelay = relayModule.createRelay({
+    config: { ...config, personaDir: path.join(tmp, 'p-probe-anth'), llm: { ...config.llm, api: 'anthropic', baseURL: 'http://127.0.0.1:9/v1', model: 'deepseek-flash', apiKey: '', apiKeyEnv: '' } },
+    token: TOKEN,
+    log: { log: m => anthLogs.push(m), info: m => anthLogs.push(m), warn: m => anthLogs.push(m), error: m => anthLogs.push(m), debug: () => {}, level: () => 'info', levels: [], tail: () => [], setLevel () {} },
+  })
+  const skipped = await anthRelay.probeModel()
+  check('the anthropic account channel skips the catalogue probe without dialing', skipped.verified === 'skipped-anthropic', JSON.stringify(skipped))
+  check('stats carry the skipped state', anthRelay.stats().modelVerified === 'skipped-anthropic', anthRelay.stats().modelVerified)
+  check('and the relay says why it skipped', anthLogs.some(m => String(m).includes('skipping the model probe')), JSON.stringify(anthLogs))
   modelsOffered = ['test-model']
 }
 

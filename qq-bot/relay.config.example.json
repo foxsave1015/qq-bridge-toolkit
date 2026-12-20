@@ -57,6 +57,7 @@
   },
   "routes": null,
   "llm": {
+    "api": "openai",
     "baseURL": "http://127.0.0.1:8080/v1",
     "model": "REPLACE-WITH-YOUR-MODEL-ID",
     "apiKeyEnv": "",

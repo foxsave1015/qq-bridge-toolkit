@@ -81,7 +81,9 @@ const relay = createRelay({
     mediaRoots: [`${tmp}/media`],
     stickerDirs: [`${tmp}/stickers`],
     watch: { enabled: true },
-    llm: { ...base.llm, baseURL: `http://127.0.0.1:${model.address().port}/v1`, model: 'watch-model', apiKey: '', apiKeyEnv: '', retries: 0, timeoutMs: 8000 },
+    // The fake model server below speaks OpenAI. Pin the protocol so whatever the live
+    // config happens to point at (e.g. an Anthropic-style account channel) cannot drift in.
+    llm: { ...base.llm, api: 'openai', baseURL: `http://127.0.0.1:${model.address().port}/v1`, model: 'watch-model', apiKey: '', apiKeyEnv: '', retries: 0, timeoutMs: 8000 },
   },
   token,
   watchSink: line => seen.push(line),
