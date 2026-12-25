@@ -4,6 +4,8 @@
 
 > ⚠ 本轮最重要的更正：旧文档里"仍活跃：`TomyJan/SnowLuma`"是**错的**。SnowLuma 上游已被腾讯律师函打下架，GitHub 上剩下的全是第三方镜像。**唯一仍在发版的 OneBot 11 端是 LuckyLilliaBot（原 LLOneBot）**，而本地 bridge 原来接不上它的上报格式——本轮已修好（见 §5）。
 
+> ✅ 2026-12-26：**目录结构已重组，见 §8**。本文件里 §0 与 §7 写的 `E:\MC\1` 现在是 `E:\MC\1\qq-bridge-toolkit`；§0 那条"三个 bundle 目录名字和位置不能改"已按流程改掉并重指了 profile；§7 里"这个目录没有 git" 早已过时（本仓现在是 `github.com/foxsave1015/qq-bridge-toolkit` 的 checkout）。历史段落保持原样不改写。
+
 ---
 
 ## 0. 仓库重构（2026-12-12 09:2x）
@@ -245,3 +247,53 @@ LLBot HTTP 上报 --X-Signature--> qq_relay(127.0.0.1:3200/onebot) --> 本地 St
 > `node` 不在 PATH，用 `E:\MC\环境\node\node-v22.20.0-win-x64\node.exe`（LLBot 用）或 `E:\MC\ds\...\node\bin\node.exe`（v24.21.0）。栈管理：`powershell -NoProfile -ExecutionPolicy Bypass -File E:\MC\1\qq-bot\qq-stack.ps1 status`。**内存红线**：`strata` 常驻 48.3 GB、空闲只 2.7-3.4 GB，不要启 Electron 壳、不要同时开官方 QQ 客户端，否则会把模型换页。这个目录**没有 git**，改自建代码前先备份。
 > 现在做三件事：① 确认我是否已经拿到并填入 Auth Token（看 `bin/llbot/data/plugin-data/@luckylillia-dev+plugin-nt-protocol/auth_token.txt` 是否存在），然后登录小号、等 `onebot 3000: LISTEN`；② 做一次**真小号往返**并把日志里的 `private:<真号>` 写进 `qq-bot/relay.config.json` 的 `allowFrom`（现在还是测试号 800001/900001）；③ relay 只处理文本段，要图片/语音先读 `qq_relay.mjs` 的 `textOf()`（注意 OneBot 11 的段是 `data.text`）再扩展。
 > 规则：不要凭记忆写第三方项目的配置或下载 URL，先取权威来源（官方文档/仓库 raw）；不要用第三方镜像下载二进制而不做哈希核对——**SnowLuma 的 release 资产现在全是镜像上传的，不要下载**；改用户 profile 前说明改了哪几行怎么回退；所有"已验证"必须是你亲自跑出来的，做不到的部分明确标未验证。
+
+---
+
+## 8. 目录重组，并把 bilibili 的 link 改指真仓库（2026-12-26 07:1x）
+
+把三个 GitHub 项目整理到 `E:\MC\1`。定下的布局是 **`E:\MC\1` 变成纯容器，三个仓并列**，各自保留 `.git` 和自己的 GitHub remote——没有合成 monorepo，三者的 CI 与发布流程互不相干，合并只会互相拖累：
+
+```
+E:\MC\1\
+  qq-bridge-toolkit\   ← 本仓（原来就是 E:\MC\1 的根）
+  bilibili-toolkit\    ← dsh-bilibili-toolkit（同步后是 1.6.6）
+  model-x-ray\         ← 独立 CLI，不是 DSH bundle，跟 profile 无关
+```
+
+✅ 搬迁后实测，**同步上游之后重测了一遍**（数字变了，见下节；`git` = `E:\MC\环境\git\cmd\git.exe`，`node` = `E:\MC\环境\node\node-v22.20.0-win-x64\node.exe`，`python` = `E:\MC\环境\python\python.exe`，都不在 PATH）：
+
+- 三仓 `git status` 全 clean，都在 `main`，`origin` 未变；
+- 本仓 16 个 suite 加 `.bridge-test/harness.mjs` 全绿，`count-checks.mjs` 报 **1108 across 16 suites**，与 README / README.zh-CN / DISCLAIMER / docs/quality.md 引用的数字一致；mutation **53 applied / 53 killed（100%）**；
+- bilibili 6 个 offline suite 全绿，`count-checks.py` 报 **326 tests across 6 suites**，`bundle_check.py` OK；
+- model-x-ray `xray_test.mjs` **34 checks / 125 assertions, 0 failed**。
+
+做了四件事：
+
+1. **删掉 `dsh-bilibili-toolkit/`**——本仓里那份 v1.2.0 的未跟踪旧副本。删前逐文件哈希比对，确认它没有任何独一份内容（`index.js`、两个 skill 的 `SKILL.md`/脚本、locale 与真仓库完全一致；`bili_fake_net.py`、`bili_offline_test.py` 反倒是真仓库更新）。旧副本和 `tests/bili_*.py` 那 4 个文件没有直接删，移到 `E:\MC\_reorg-backup\` 了，确认无误后可清掉。
+2. **profile 三条 `link:` 重指**：`@local/dsh-code-toolkit` 和 `@local/dsh-onebot-bridge` 指到 `E:/MC/1/qq-bridge-toolkit/…`；`@local/dsh-bilibili-toolkit` 整个移除，改由 `dsh-bilibili-toolkit` link 到 `E:/MC/1/bilibili-toolkit`。
+3. **profile `cordis.patch.yml` 里 `onebot-bridge` 的 `workspacePath`** 跟着改成 `E:/MC/1/qq-bridge-toolkit/qq-bot-workspace`。回退文件：`package.json.pre-reorg-20261226-071525.bak`、`cordis.patch.yml.pre-reorg-20261226-071525.bak`（同目录）。`remove_bundle` 没有清掉用户给该 row 写的 config 块，`onebotUrl: 127.0.0.1:3100` 和 `allowFrom` 都还在——这点是查了才确认的，不是假设。
+4. **修掉 bilibili 仓库一个真 bug**（细节写在它的 CHANGELOG）：`cordis.patch.yml` 插的 row 名是 `@local/dsh-bilibili-toolkit`，包名却是 `dsh-bilibili-toolkit`，npm / market / git 三条安装路由都会装上包却挂不到 row。而 `tests/bundle_check.py` 用 `manifest["name"] not in patch_text` 的**子串**判断守这件事——`dsh-bilibili-toolkit` 正好在 `@local/dsh-bilibili-toolkit` 里面，所以这条断言从来不可能失败。已改成精确比对插入的 row 名，并演示过它在旧文件上会红。
+
+⚠ **一个必须记住的 DSH 细节**：`install_bundle` 返回 `application: applied` 之后，skill 并不会立刻进 catalog。两个 bundle 插同一个 row id（`bilibili-toolkit`）时，旧的会遮蔽新的；`remove_bundle` 掉旧的之后，还要对新 bundle 做一次 `enabled: false` → `true`，profile 才重新挂载那个 row。实测只有走完这一步，六个 skill 才出现——之前 `bili-read`/`bili-post` 之外什么都不见，一度像是装失败了。
+
+### 8B. 同步上游（同日补做——第一轮我只对着本地缓存的 origin/main 说话）
+
+第一轮汇报的"ahead 1、三仓 clean"是相对**本地 `origin/main` 快照**说的，那快照早就旧了。真实差距：bilibili
+**落后 13 个提交**（1.6.1 → 1.6.6）、本仓**落后 8**（1.8.0 → 1.8.3）、model-x-ray**落后 7**。已 fetch + rebase，
+两笔本地提交现在是 `a310b24`（bilibili）和 `75c7ae5`（本仓），各 ahead 1，**仍未 push**。
+
+- **SSH 连 github.com 在这台机器上不通**（`Host key verification failed`），而三条 remote 都是 `git@github.com:`
+  形式。fetch/push 得显式走 HTTPS：`git fetch https://github.com/foxsave1015/<repo>.git 'main:refs/remotes/origin/main'`。
+- ⚠ **我自己的一次失误**：为探连通性跑了 `fetch --depth=1`，它给 bilibili 写下 `.git/shallow`，仓库当场变成
+  shallow。要是接着把这个只有一层祖先的 `FETCH_HEAD` rebase 上去，整条历史就被截掉了。已 `fetch --unshallow`
+  补回，复核过：`.git/shallow` 不存在、`rev-list --count origin/main` = 37、`a71d963` 确为 `393dcf1` 的祖先。
+- 冲突只有两仓的 CHANGELOG——我的 `[Unreleased]` 段和上游新增版本段抢同一个位置，按"Unreleased 在最上"解决；
+  README / CONTRIBUTING / `.gitignore` / 根 `package.json` / 本文件都是自动合上的。
+- 上游 1.8.3 把 `tests/llm_test.mjs` 加进了 `test` 串和 CI，本仓 suite 数 15 → 16；bilibili 测试数 299 → 326。
+  所以文档里那句 "plus 326 Python tests in the separate bilibili-toolkit" 现在才真正对得上。
+- 我修的那个 bilibili patch row 名 bug **上游到 1.6.6 依然没修**：`origin/main` 的 `cordis.patch.yml` 里还是
+  `name: '@local/dsh-bilibili-toolkit'`，`tests/bundle_check.py` 也没动过。那笔改动不是重复劳动，值得单独发 PR。
+
+代价，事先讲过的：改 profile 影响该 profile 的**所有**会话；`E:\MC\1` 不再是任何仓库的根，历史会话里那个 working directory 现在按容器理解。
+

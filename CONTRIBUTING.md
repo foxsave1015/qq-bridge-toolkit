@@ -7,10 +7,16 @@ and ⚠ for "assumed". Do not re-derive the ✅ items; do not present a ⚠ item
 
 ## Repository layout is load-bearing
 
-`dsh-onebot-bridge/`, `dsh-bilibili-toolkit/` and `dsh-code-toolkit/` are installed into the Harness
-profile as `link:` dependencies pinned to these exact paths (see `dsh.profile.dependencies` in
+`dsh-onebot-bridge/` and `dsh-code-toolkit/` are installed into the Harness profile as `link:`
+dependencies pinned to these exact paths (see `dsh.profile.dependencies` in
 `~/.dsh/profiles/<profile>/package.json`). Renaming or moving one of them breaks the installed profile
 until the profile is re-linked and Harness is restarted. Ask before moving them.
+
+The Bilibili bundle used to sit here as `dsh-bilibili-toolkit/`, an untracked copy pinned to an old
+version while the real work happened in its own repository. It is gone: the profile now links
+`dsh-bilibili-toolkit` at the sibling checkout (`../bilibili-toolkit`), which is the same tree GitHub
+serves. Do not reintroduce a copy here — two trees at different versions is how the profile ended up
+loading skills four releases behind in the first place.
 
 ## Verification is expected, not optional
 

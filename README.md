@@ -56,7 +56,6 @@ unguarded `[file: C:\Users\…\secrets.txt]` would make your account upload loca
 ```
 qq-bot/                the relay: webhook in, model call, send_msg out (no Harness session)
 dsh-onebot-bridge/     Harness plugin doing the same job through a session   [link-installed]
-dsh-bilibili-toolkit/  Bilibili read/post skills                            [link-installed]
 dsh-code-toolkit/      repo-map / change-review skills                      [link-installed]
 scripts/               install-llbot.ps1, set-ob11-token.mjs, qq-stack.ps1
 tests/                 relay tests, bundle checks, probes
@@ -65,8 +64,13 @@ docs/                  handoff.md (running log of what was measured), qq-setup.m
 vendor/                third-party gateway, created by scripts/install-llbot.ps1, not committed
 ```
 
-The three `[link-installed]` directories are referenced by absolute path from the Harness profile, so
+The two `[link-installed]` directories are referenced by absolute path from the Harness profile, so
 they cannot be renamed or moved without re-linking. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+The Bilibili bundle is not in this tree. It lives in [`bilibili-toolkit`](https://github.com/foxsave1015/bilibili-toolkit)
+and is linked into the profile from there under its published name `dsh-bilibili-toolkit`; on this machine
+that checkout sits next to this repository, at `../bilibili-toolkit`. The split is deliberate — different
+platform, different risk surface, and its own Python test suites — and nothing here points into it.
 
 ## Requirements
 
