@@ -2,13 +2,17 @@
 
 ## Now
 
-v1.8.1 ships. Long story short: steps 1 and 3 below shipped in 1.7.3, the relay-side
-work (gateway dialect probe, gateway docs) in 1.8.0, and 1.8.1 fixes the one thing the
-tests could not see — the plugin was still declaring peerDependencies against a host
-prerelease nobody runs anymore. It now declares `0.3.0-rc.4` / `cordis ~4.2.1`, the
-versions that actually load clean on this machine.
+v1.8.3 ships. The 1.8.x tail was all the same kind of thing — fixes for what the mocks
+could not see. peerDependencies had rotted past the host that actually loads here;
+count-checks was auditing the total test count but not the assertion figure quality.md
+quotes; and the relay learned Anthropic's Messages wire so it can ride DeepSeek's
+account channel, where a plain Bearer key answers 401.
 
-What is left below is steps 2 and 4, and both need the same thing: one real QQ turn.
+What is left below did not move. Steps 2 and 4 still need the one thing no mock can
+fake: one real QQ message that comes back with a real reply. The plumbing is staged on
+this machine — a NapCat shell and a SnowLuma runtime, both inspected 2026-12-18 — and
+the gateway side already reads a shared webhook token. The account and live risk
+control are the half nobody has proven yet.
 
 ## Next, in order
 
