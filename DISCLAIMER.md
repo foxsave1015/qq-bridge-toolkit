@@ -18,7 +18,7 @@ model does the reasoning. You will find that stated here rather than hidden in a
 What that does not mean: "unverified, vibes-based, green because nothing was checked." The opposite
 discipline is applied deliberately, because AI-written code is exactly the kind that looks finished:
 
-- **1108 offline checks** across 16 suites in this repository, plus 299 Python tests in the sibling Bilibili toolkit, all runnable in about
+- **1108 offline checks** across 16 suites in this repository, plus 326 Python tests in the sibling Bilibili toolkit, all runnable in about
   two minutes with no GPU, no QQ account and no model endpoint (`npm test`, `node scripts/demo.mjs --mock`).
 - **Mutation testing** (`npm run test:mutation`): the source is deliberately broken 53 different ways —
   guards removed, clamps dropped, comparisons flipped — and the suite must go red. The first honest
