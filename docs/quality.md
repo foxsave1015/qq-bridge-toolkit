@@ -16,7 +16,7 @@ node scripts/check-sign-token.mjs    # does a signing-service Auth Token actuall
 ### 1. Assertion-strength audit
 
 Heuristic scan of every `check()` call for forms that cannot fail meaningfully (`check(x, true)`,
-exists-only comparisons, `length > 0` as the whole claim). Current result on 1069 parsed checks: **0
+exists-only comparisons, `length > 0` as the whole claim). Current result on 1083 parsed checks: **0
 flagged**. Treat that as the floor, not the ceiling — the script admits in its own output that it is a
 heuristic, and it found one such bug in this repository's history (a literal `check('…', true)` that
 passed unconditionally, since removed).

@@ -6,6 +6,7 @@
 // Anything the gateway was never verified to do is not claimed here either - `editMessage` and
 // `typingIndicator` are false because no such action exists on this surface.
 import { createHmac, timingSafeEqual } from 'node:crypto'
+import path from 'node:path'
 import { makeInbound } from '../core/bus.mjs'
 import { summarizeInbound } from '../outbound.mjs'
 
@@ -16,6 +17,10 @@ export const ONEBOT_CAPABILITIES = {
   editMessage: false,
   typingIndicator: false,
   proactive: true,
+  // The gateway's outbound switch is documented (line 4 above) to accept `face`, so this is a claim backed
+  // by the installed code, not by guesswork. `mface` is also accepted by the gateway but needs a `pid`/`rid`
+  // pair nothing here has verified, so it stays unclaimed rather than half-supported.
+  builtInFaces: true,
 }
 
 const asId = value => String(value ?? '').trim()
@@ -84,19 +89,33 @@ export function parseEvent (event, { selfUin = '' } = {}) {
 }
 
 /** Map normalized outgoing parts onto OneBot 11 segments the gateway is known to accept. */
-export function toSegments (parts) {
+export function toSegments (parts, { onRefused = () => {} } = {}) {
   const out = []
   for (const part of parts ?? []) {
     switch (part.kind) {
       case 'text': if (part.text) out.push({ type: 'text', data: { text: part.text } }); break
       case 'quote': if (part.id) out.push({ type: 'reply', data: { id: String(part.id) } }); break
       case 'mention': out.push({ type: 'at', data: { qq: String(part.id ?? 'all') } }); break
+      case 'face':
+        // A face id must be a real integer: sending `NaN` is how the segment silently reaches the
+        // gateway as nothing. The palette itself is a client asset, so no range beyond "numeric" is
+        // claimed here - docs never publish a validated table of ids.
+        if (Number.isInteger(part.id) && part.id >= 0) out.push({ type: 'face', data: { id: part.id } })
+        else onRefused(new Error(`onebot11: face id ${JSON.stringify(part.id)} is not a non-negative integer`))
+        break
       case 'sticker':
       case 'image': out.push({ type: 'image', data: part.url ? { url: part.url } : { file: part.file } }); break
       case 'voice': out.push({ type: 'record', data: part.url ? { url: part.url } : { file: part.file } }); break
       case 'video': out.push({ type: 'video', data: part.url ? { url: part.url } : { file: part.file } }); break
-      case 'file': out.push({ type: 'file', data: { ...(part.url ? { url: part.url } : { file: part.file }), ...(part.name ? { name: part.name } : {}) } }); break
-      default: break
+      case 'file': {
+        const source = part.url ? { url: part.url } : { file: part.file }
+        // The gateway shows the receiver a file label; when the caller did not supply one, the file
+        // path's own basename is the honest default (outbound.mjs already derives it at parse time).
+        const name = part.name ?? (part.file ? path.basename(part.file) : '')
+        out.push({ type: 'file', data: { ...source, ...(name ? { name } : {}) } })
+        break
+      }
+      default: onRefused(new Error(`onebot11: no mapping for part kind ${JSON.stringify(part.kind)}, dropped`)); break
     }
   }
   return out
@@ -128,7 +147,7 @@ export function createOneBotAdapter ({ onebotUrl, token, selfUin = '', log = con
     verifyWebhook: (raw, headers) => verifyWebhook(raw, headers, token),
     parse: (event, options = {}) => parseEvent(event, { selfUin: options.selfUin ?? selfUin, ...options }),
     async send (inbound, parts) {
-      const segments = toSegments(parts)
+      const segments = toSegments(parts, { onRefused: message => log.warn?.(message?.message ?? message) })
       if (!segments.length) return null
       const preferPlainText = parts.length === 1 && parts[0].kind === 'text'
       const body = {

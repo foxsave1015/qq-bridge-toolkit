@@ -75,6 +75,19 @@ console.log('\n8) capability note tells the model what it may emit')
 const note = formatCapabilityNote({ library, allowUrls: true, mediaRoots: [media] })
 check('lists sticker names', note.includes('ok') && note.includes('thumbs-up'), note)
 check('mentions reply and image', /\[reply\]/.test(note) && /\[image:/.test(note))
+// Both directives used to be promised unconditionally. On satori (quote:false) and telegram
+// (builtInFaces:false) fitToCapabilities would refuse them, so the note told the model to emit something
+// the platform would drop - the same dishonesty the face bug showed, one layer up.
+const noFaces = formatCapabilityNote({ library, allowUrls: false, mediaRoots: [], faces: false })
+const withFaces = formatCapabilityNote({ library, allowUrls: false, mediaRoots: [], faces: true })
+check('face is offered only when the platform carries it',
+  !noFaces.includes('[face:') && withFaces.includes('[face:'), JSON.stringify({ noFaces, withFaces }))
+const noQuotes = formatCapabilityNote({ library, allowUrls: false, mediaRoots: [], quotes: false })
+check('reply is offered only when the adapter declares quote',
+  !noQuotes.includes('[reply]') && formatCapabilityNote({ library, allowUrls: false, mediaRoots: [], quotes: true }).includes('[reply]'), noQuotes)
+check('media lines follow mediaRoots and allowUrls',
+  !noFaces.includes('[image:') && formatCapabilityNote({ library, allowUrls: true, mediaRoots: [] }).includes('[image: <http(s) url>')
+  && formatCapabilityNote({ library, allowUrls: false, mediaRoots: [media] }).includes('[image: <file>]'), noFaces)
 
 console.log('\n9) voice / video / file segments (standard OneBot 11 fields)')
 const voice = parseRichReply('[voice: ' + path.join(media, 'in.jpg') + ']', { library, mediaRoots: [media] })

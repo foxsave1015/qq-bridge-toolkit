@@ -26,6 +26,9 @@ export const TELEGRAM_CAPABILITIES = {
   editMessage: true, // editMessageText
   typingIndicator: true, // sendChatAction, held for ~5 s by the server
   proactive: true, // send() only needs a chat id; core/schedule.mjs gates proactive sends on this claim
+  // Telegram has no equivalent of QQ's built-in face codes: there is no Bot API field that renders one.
+  // Claiming it would let the relay promise the model a directive that becomes nothing on the wire.
+  builtInFaces: false,
 }
 
 const DEFAULT_API_BASE = 'https://api.telegram.org'

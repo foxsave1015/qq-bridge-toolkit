@@ -43,7 +43,7 @@ it, which is the kind of bug a fingerprint table made from recollection gets wro
 |---|---|---|---|---|
 | **LuckyLilliaBot (NTQQ protocol)** | yes — hosted Auth Token, `auth.luckylillia.com` or `llbot.wumiao.wang` | `X-Signature: sha1=HMAC-SHA1(raw body, token)`, no Authorization header | personal QQ account, ToS violation | the HTTP shape and the signature are verified against the gateway's own code; **no account login was ever completed from this repository** |
 | **QQ official bot (Satori)** | no | Satori bearer token | none beyond the platform's own bot rules | adapter implemented and unit-tested; **never spoken to a real Satori server** |
-| **Telegram** | no | bot token + webhook secret | none | adapter implemented, 181 offline checks; **never round-tripped to the Bot API** |
+| **Telegram** | no | bot token + webhook secret | none | adapter implemented, 182 offline checks; **never round-tripped to the Bot API** |
 | **NapCat** | bundled by the gateway itself | bearer only, no event signature ⚠ (HTTP-client event shape unverified — no login yet) | personal QQ account | **Shell booted here 2026-12-19, no account login.** The bundled core is `qq-chat 9.9.31-49738`; it runs without an installed client once a version `config.json` is supplied (see `findings.md`). The injection launchers were not used: the registry install is gone and the leftover client is 9.9.36 against a 9.9.22 patch package. Protocol signing against the current server is still unverified |
 | **SnowLuma / SnowCat** | bundled | bearer only, auto-generated `accessToken`, HTTP 3000 / reverse WS 3001 | personal QQ account | **not run here.** The project went private in 2026-11 after a legal letter |
 

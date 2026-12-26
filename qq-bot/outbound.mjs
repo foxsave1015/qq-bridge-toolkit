@@ -139,12 +139,16 @@ export function summarizeInbound (message) {
   return parts.join('\n').trim()
 }
 
-export function formatCapabilityNote ({ library, allowUrls, mediaRoots }) {
+export function formatCapabilityNote ({ library, allowUrls, mediaRoots, faces = true, quotes = true }) {
   const names = stickerNames(library)
   const lines = ['You may emit these directives inside your reply:']
-  lines.push('- [reply] quote the message you are answering')
+  // Both of these used to be promised unconditionally. Satori declares quote:false, so telling the model
+  // to emit [reply] there produced a directive fitToCapabilities would warn about and drop.
+  if (quotes) lines.push('- [reply] quote the message you are answering')
   lines.push('- [at: <qq number>] or [at: all] mention')
-  lines.push('- [face: <id>] a built-in QQ face')
+  // The face line used to be unconditional, which promised the model a directive the active platform
+  // might drop. It is now gated on the same claim fitToCapabilities enforces.
+  if (faces) lines.push('- [face: <id>] a built-in QQ face')
   if (names.length) lines.push(`- [sticker: <name>] one of: ${names.join(', ')}`)
   if (mediaRoots.length) lines.push('- [image: <file>] an image, [voice: <file>] a voice note, [video: <file>], [file: <file>] a file')
   if (allowUrls) lines.push('- [image: <http(s) url>] an image by URL')

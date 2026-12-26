@@ -1,6 +1,6 @@
 {
   "name": "qq-toolkit",
-  "version": "1.8.3",
+  "version": "1.8.4",
   "private": true,
   "type": "module",
   "description": "QQ chat plumbing for a self-hosted model: a DSH-free relay, a DeepSeek Harness OneBot 11 bridge, and Bilibili / repository tool bundles.",
@@ -9,7 +9,7 @@
     "node": ">=22.13.0"
   },
   "scripts": {
-    "test": "npm run test:policy && npm run test:outbound && npm run test:personas && npm run test:routes && npm run test:media && npm run test:speech && npm run test:env && npm run test:llm && npm run test:relay && npm run test:bridge",
+    "test": "npm run test:policy && npm run test:outbound && npm run test:personas && npm run test:routes && npm run test:media && npm run test:speech && npm run test:env && npm run test:llm && npm run test:relay && npm run test:onebot11 && npm run test:bridge",
     "test:policy": "node tests/policy_test.mjs",
     "test:outbound": "node tests/outbound_test.mjs",
     "test:personas": "node tests/personas_test.mjs",
@@ -24,6 +24,7 @@
     "test:strength": "node scripts/audit-assertions.mjs",
     "test:llm": "node tests/llm_test.mjs",
     "test:relay": "node tests/relay_test.mjs",
+    "test:onebot11": "node tests/onebot11_test.mjs",
     "test:env": "node tests/env_location_test.mjs",
     "test:bridge": "node .bridge-test/harness.mjs",
     "demo": "node scripts/demo.mjs --mock",
