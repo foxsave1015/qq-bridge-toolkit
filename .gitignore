@@ -48,11 +48,10 @@ dist/
 # Runtime data the gateway downloads (official QQ client for native mode).
 QQNT/
 
-# The Bilibili bundle now lives in its own repository (github.com/foxsave1015/bilibili-toolkit).
-# The directory stays on disk because the Harness profile links to this exact path,
-# but it is not tracked here and must not be edited from this repo.
-dsh-bilibili-toolkit/
-tests/bili_*.py
+# The Bilibili bundle lives in its own repository (github.com/foxsave1015/bilibili-toolkit) and is linked
+# from the Harness profile at that checkout, not from here. Nothing is ignored under `dsh-bilibili-toolkit`
+# on purpose: a stale copy dropped back in used to be invisible to git, which is how the profile ended up
+# loading skills four releases behind. Put Bilibili work in the real repository.
 
 # helper drivers and their temp message files live at the repository root during
 # automation; a blind `git add -A` committed them twice, so refuse them by name

@@ -1,24 +1,28 @@
 # 交接说明（QQ / B站 AI 工具）
 
+> **本文件的绝对路径已脱敏**（2026-12-26，因为它跟踪在一个公开仓库里）。占位符含义：`<repo>` = 本仓 checkout 所在位置；`<root>` = 这堆项目所在的上级目录；`<toolchain>` = 便携工具链根目录（git / node / python / 7zip / ffmpeg 都在这儿，都不在 PATH）；`<ai-root>`、`<dsh-install>`、`<backup-dir>`、`<retro-checkout>`、`<old-gateway-checkout>` 按名字类推；`~` = 当前用户主目录。跑命令前先按自己机器上的实际路径替换。端口保留——它们全部绑 `127.0.0.1`，外部不可达，而且是这些实测记录的一部分。
+
 初版生成于 2026-12-12 07:40，更新于 08:40，09:00 二次更新（方案改为 QQ 不走 DSH，见 §4B），**09:2x 三次更新：整个目录已按仓库标准重构并 `git init`（见 §0）**。带 ✅ 的是**在这一台机器上实测过**的（写清是谁跑的），带 ⚠ 的是未验证。这份文档是**本机操作日志**，不是通用手册；通用手册是 [qq-setup.md](qq-setup.md)，实测证据汇总在 [findings.md](findings.md)。
 
 > ⚠ 本轮最重要的更正：旧文档里"仍活跃：`TomyJan/SnowLuma`"是**错的**。SnowLuma 上游已被腾讯律师函打下架，GitHub 上剩下的全是第三方镜像。**唯一仍在发版的 OneBot 11 端是 LuckyLilliaBot（原 LLOneBot）**，而本地 bridge 原来接不上它的上报格式——本轮已修好（见 §5）。
+
+> ✅ 2026-12-26：**目录结构已重组，见 §8**。本文件里 §0 与 §7 写的 `<repo>` 现在是 `<repo>`；§0 那条"三个 bundle 目录名字和位置不能改"已按流程改掉并重指了 profile；§7 里"这个目录没有 git" 早已过时（本仓现在是 `github.com/foxsave1015/qq-bridge-toolkit` 的 checkout）。历史段落保持原样不改写。
 
 ---
 
 ## 0. 仓库重构（2026-12-12 09:2x）
 
-✅ 现在 `E:\MC\1` 是一个 git 仓库（`git` 在 `E:\MC\环境\git\cmd\git.exe`，不在 PATH），6 个提交：scaffolding / relay / bridge fix / toolkits / docs+scripts / tests。`.gitignore` 已验证挡住 `vendor/`、`node_modules/`、`qq-bot/sessions/`、`relay.config.json`、`.env`、`*.bak*`，跟踪 53 个文件。
+✅ 现在 `<repo>` 是一个 git 仓库（`git` 在 `<toolchain>\git\cmd\git.exe`，不在 PATH），6 个提交：scaffolding / relay / bridge fix / toolkits / docs+scripts / tests。`.gitignore` 已验证挡住 `vendor/`、`node_modules/`、`qq-bot/sessions/`、`relay.config.json`、`.env`、`*.bak*`，跟踪 53 个文件。
 ⚠ **提交身份是我补的占位**（`qq-toolkit <qq-toolkit@users.noreply.github.com>`，仅 repo-local）。要换成你自己的：
 `git config user.name "你的名字"; git config user.email "你@邮件"` 然后 `git rebase -x 'git commit --amend --reset-author --no-edit' --root`（还没 push，重写历史安全）。
 
 目录变化（代码里的硬编码绝对路径已全部清掉，改成 `import.meta.url` / `$PSScriptRoot` / `DSH_HOME` / `NODE_BIN`）：
 - `交接说明.md` → **`docs/handoff.md`**（本文件）
-- `E:\MC\llbot`（LLBot 本体）→ **`vendor/llbot/`**（已搬迁并重启验证：3080 LISTEN、`plugins.json` 里 `http`/`http-post`/3200 配置完好；`data/plugins/.llbot-packages/last.json` 里还残留旧绝对路径，但那只是安装事件记录，不影响）
+- `<old-gateway-checkout>`（LLBot 本体）→ **`vendor/llbot/`**（已搬迁并重启验证：3080 LISTEN、`plugins.json` 里 `http`/`http-post`/3200 配置完好；`data/plugins/.llbot-packages/last.json` 里还残留旧绝对路径，但那只是安装事件记录，不影响）
 - `qq-bot/qq-stack.ps1` → **`scripts/qq-stack.ps1`**
-- `E:\MC\llbot\set-ob11-token.mjs` → **`scripts/set-ob11-token.mjs`**（已重写为从仓库根推路径、relay 与网关两端配置自动对齐）
+- `<old-gateway-checkout>\set-ob11-token.mjs` → **`scripts/set-ob11-token.mjs`**（已重写为从仓库根推路径、relay 与网关两端配置自动对齐）
 - 新增 **`scripts/install-llbot.ps1`**（下次重装/升级网关用，自带 digest 校验）、`README.md`、`LICENSE`(MIT)、`CHANGELOG.md`、`CONTRIBUTING.md`、`docs/qq-setup.md`、`docs/findings.md`、`package.json`、`qq-bot/relay.config.example.json`
-- **三个 bundle 目录名字和位置不能改**：`C:\Users\Administrator\.dsh\profiles\desktop\package.json` 里硬编码 `link:E:/MC/1/dsh-onebot-bridge` 等三条，改了就断链，必须改 profile + 重启 Harness（= 杀掉我自己），所以本轮没动。
+- **三个 bundle 目录名字和位置不能改**：`~\.dsh\profiles\desktop\package.json` 里硬编码 `link:<repo>/dsh-onebot-bridge` 等三条，改了就断链，必须改 profile + 重启 Harness（= 杀掉我自己），所以本轮没动。
 - 删了 `dsh-onebot-bridge/index.js.bak-1.2.0`（有 git 后不需要手工备份）。
 
 常用命令现在是这样：
@@ -31,7 +35,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/qq-stack.ps1 start|s
 ```
 
 ⚠ 本轮踩到两个 Windows 坑（已写进脚本注释，别再踩）：
-1. `scripts/local.ps1` 必须存成 **UTF-8 with BOM**。里面是中文路径 `E:\MC\环境\node\...`，PowerShell 5.1 对无 BOM 的 UTF-8 按 ANSI 解码，`NODE_BIN` 直接变乱码 → `Test-Path` 失败 → 报 `node not found`。所以仓库里三个 bundle 的 JS 与脚本注释全用 ASCII，就是为这个。
+1. `scripts/local.ps1` 必须存成 **UTF-8 with BOM**。里面是中文路径 `<toolchain>\node\...`，PowerShell 5.1 对无 BOM 的 UTF-8 按 ANSI 解码，`NODE_BIN` 直接变乱码 → `Test-Path` 失败 → 报 `node not found`。所以仓库里三个 bundle 的 JS 与脚本注释全用 ASCII，就是为这个。
 2. `qq-stack.ps1 start` **不能接管道**（`| Out-String`、`| Select-Object`）。`Start-Process -RedirectStandardOutput` 会让子进程继承 stdout 句柄，外层管道会一直等到进程退出——我这边表现为"卡了 10 分钟"，其实三个进程全都起好了（用文件重定向复测：14 秒正常返回）。
 
 ⚠ 第三个同类坑（本轮新踩，方向正好相反）：**`~/.ssh/config` 必须是纯 ASCII、无 BOM**。用 `Add-Content -Encoding UTF8` 追加会在文件头写入 BOM，ssh 直接 `line 1: no argument after keyword "\357\273\277"` 终止。同一台机器上，PowerShell 里"带中文就用 BOM、给别的程序读就别带 BOM"要按消费者区分。
@@ -53,7 +57,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/qq-stack.ps1 start|s
 ⇒ `gh auth login --web`（设备码）必然失败——它要 POST `github.com/login/device/code`，撞死在上面那条被重置的路径上（两次尝试都失败：一次拿不到 code，一次 code _exchange 超时）。**别在这里重试 gh 网页登录。**
 
 ✅ 可用路线（已配好）：
-- 专用密钥 `C:\Users\Administrator\.ssh\qq_toolkit_ed25519`（ed25519，无口令，comment `qq-bridge-toolkit@local`），**没动你原有的 ssh 文件**
+- 专用密钥 `~\.ssh\qq_toolkit_ed25519`（ed25519，无口令，comment `qq-bridge-toolkit@local`），**没动你原有的 ssh 文件**
 - `~/.ssh/config` 把 `Host github.com` 路由到 `HostName ssh.github.com` + `Port 443` + `IdentitiesOnly yes`
 - 实测：`ssh -T git@github.com` → `git@ssh.github.com: Permission denied (publickey)` = **隧道通了，只差你在 GitHub 上加公钥**
 - 公钥：`ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIj2xBT5Zdd2n6/PGVtIFJ8rCrOJb5iruAAufVOQ2gpb qq-bridge-toolkit@local`
@@ -73,22 +77,22 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/qq-stack.ps1 start|s
 | `@local/dsh-bilibili-toolkit` | 1.1.0 | skill `bili-read`、`bili-post` + `bili.py`/`bili_post.py` | ✅ 已安装、端到端实测 |
 | `@local/dsh-onebot-bridge` | **1.2.0**（本轮从 1.1.0 改） | 入站路由 + 会话映射 + 回发 | ✅ 激活；40 项端到端检查本轮复跑全绿 |
 
-源码都在 `E:\MC\1\` 下，包是 **link 安装**（删目录=能力消失）。**`E:\MC\1` 不是 git 仓库**（✅ 实测），所以没有历史可回退——见 §5 的回退说明。
+源码都在 `<repo>\` 下，包是 **link 安装**（删目录=能力消失）。**`<repo>` 不是 git 仓库**（✅ 实测），所以没有历史可回退——见 §5 的回退说明。
 
-**不是我装的**：`@local/context-editor`（源在 `E:\MC\ai\plugins-dsh\`，另一个会话 2026-12-06 14:01 装的，配置全空 ⇒ 不干预）、`dsh-thinking-zh`、`dsh-cost-meter`。
+**不是我装的**：`@local/context-editor`（源在 `<ai-root>\plugins-dsh\`，另一个会话 2026-12-06 14:01 装的，配置全空 ⇒ 不干预）、`dsh-thinking-zh`、`dsh-cost-meter`。
 
-**QQ 本体**：QQ NT `9.9.38.55173`，`winget install Tencent.QQ.NT` 装的，winget 校验了安装包哈希，`C:\Program Files\Tencent\QQNT\QQ.exe`。**还没登录**。
+**QQ 本体**：QQ NT `9.9.38.55173`，`winget install Tencent.QQ.NT` 装的，winget 校验了安装包哈希，`<QQ 客户端 exe>`。**还没登录**。
 
-**凭据**：`C:\Users\Administrator\.dsh\.env` 里一行随机 `ONEBOT_TOKEN`（**两轮会话都没看到它的值**，文件 ACL 已收紧到仅当前用户）。要自己看：
-`Select-String C:\Users\Administrator\.dsh\.env -Pattern '^ONEBOT_TOKEN='`
+**凭据**：`~\.dsh\.env` 里一行随机 `ONEBOT_TOKEN`（**两轮会话都没看到它的值**，文件 ACL 已收紧到仅当前用户）。要自己看：
+`Select-String ~\.dsh\.env -Pattern '^ONEBOT_TOKEN='`
 
-**改过的你的 profile 文件**（上一轮改的，本轮**没再动**）：`C:\Users\Administrator\.dsh\profiles\desktop\cordis.patch.yml` 第 127–140 行是 `onebot-bridge` 块（`onebotUrl: 'http://127.0.0.1:3100'` = 模拟器、`path: /onebot`、`tokenEnv: ONEBOT_TOKEN`、`allowFrom: private:800001 / group:900001`、`workspacePath: 'E:/MC/1/qq-bot-workspace'`、`agentPreset: standard`）。回退=删掉 127–140 行。
+**改过的你的 profile 文件**（上一轮改的，本轮**没再动**）：`~\.dsh\profiles\desktop\cordis.patch.yml` 第 127–140 行是 `onebot-bridge` 块（`onebotUrl: 'http://127.0.0.1:3100'` = 模拟器、`path: /onebot`、`tokenEnv: ONEBOT_TOKEN`、`allowFrom: private:800001 / group:900001`、`workspacePath: '<repo>/qq-bot-workspace'`、`agentPreset: standard`）。回退=删掉 127–140 行。
 
 **node 不在 PATH** ✅（本轮实测 `node` 报 CommandNotFound）。可用两处：
-- `E:\MC\ds\resources\runtime\primary-runtime\dependencies\node\bin\node.exe` → **v24.21.0**（Harness 自带，本轮测试台就是用它跑的）
-- `E:\MC\环境\node\node-v22.20.0-win-x64\node.exe` → **v22.20.0**
+- `<dsh-install>\resources\runtime\primary-runtime\dependencies\node\bin\node.exe` → **v24.21.0**（Harness 自带，本轮测试台就是用它跑的）
+- `<toolchain>\node\node-v22.20.0-win-x64\node.exe` → **v22.20.0**
 
-**测试台**：`E:\MC\1\.bridge-test\harness.mjs`（OneBot 模拟服务 + **40** 检查）；`E:\MC\1\qq-bot\qq_simulator.mjs`（无账号的"假 QQ"，`node qq-bot/qq_simulator.mjs <Harness端口> [group]`，固定监听 3100，自己从 `.env` 读 token 且不打印）；`E:\MC\1\tests\`（`bundle_check.py` **要带参数**：`python tests/bundle_check.py E:\MC\1\dsh-onebot-bridge`）。
+**测试台**：`<repo>\.bridge-test\harness.mjs`（OneBot 模拟服务 + **40** 检查）；`<repo>\qq-bot\qq_simulator.mjs`（无账号的"假 QQ"，`node qq-bot/qq_simulator.mjs <Harness端口> [group]`，固定监听 3100，自己从 `.env` 读 token 且不打印）；`<repo>\tests\`（`bundle_check.py` **要带参数**：`python tests/bundle_check.py <repo>\dsh-onebot-bridge`）。
 
 ---
 
@@ -152,7 +156,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/qq-stack.ps1 start|s
 
 **污染源头已定位**：你的 profile `@local/context-editor` 在 `cordis.patch.yml:98-121` 用 `systemPromptAppend` 往每个 DSH 会话追加了「## Batching tool calls」「## Do not idle while a call runs」两段，加上 DSH 默认的编程助手身份与工具指南——这些全都会渗进 QQ 回复。（顺带：`systemPromptReplace` 为空、`dropTools: []`，所以这个 bundle 目前确实**在生效**，与旧交接说明里「配置全空⇒不干预」已经不一致。）aurabot 用 `dsh-persona complete: true` 绕开它，但那仍是 DSH 会话。
 
-**方案：`E:\MC\1\qq-bot\qq_relay.mjs`（本轮新写，独立 Node 进程，不 import 任何 DSH 包）**
+**方案：`<repo>/qq-bot/qq_relay.mjs`（本轮新写，独立 Node 进程，不 import 任何 DSH 包）**
 
 ```
 LLBot HTTP 上报 --X-Signature--> qq_relay(127.0.0.1:3200/onebot) --> 本地 Strata /v1/chat/completions
@@ -180,7 +184,7 @@ LLBot HTTP 上报 --X-Signature--> qq_relay(127.0.0.1:3200/onebot) --> 本地 St
 
 ## 5. 本轮改了什么（以及怎么回退）
 
-**只动了 `E:\MC\1` 下的自建文件，没动你的 profile、没动 `.env`、没安装/下载任何东西、没登录任何账号。**
+**只动了 `<repo>` 下的自建文件，没动你的 profile、没动 `.env`、没安装/下载任何东西、没登录任何账号。**
 
 本轮**新增**的三个文件（§4B 的方案本体）：`qq-bot/qq_relay.mjs`、`qq-bot/relay.config.json`、`tests/relay_test.mjs`。删掉这三个就等于回到 §4/§5 的 DSH 路线。
 
@@ -193,11 +197,11 @@ LLBot HTTP 上报 --X-Signature--> qq_relay(127.0.0.1:3200/onebot) --> 本地 St
 3. `README.md`、`cordis.patch.yml` 注释同步（写清 LLBot 参数名与两种鉴权）。
 4. 备份：`dsh-onebot-bridge/index.js.bak-1.2.0`（= 当前版，SHA256 `4B445100D8C39B91704CA30E111033402502F749FB949192C94D57E4DA4FD61D`）。
 
-⚠ **疏漏，记在这里**：`E:\MC\1` 不是 git 仓库，改前**没有**给 v1.1.0 留备份。v1.1.0 的字节只留下哈希记录 `CEC4179E03DEB546E1002DC7FB0572F93988E3DBF86E9E8C7DE2ACFF1992B938`。**要退回 v1.1.0 的鉴权语义**：把 handler 那一行条件删成只保留 Bearer 比较即可（其余重构是等价的，只是把"先验 token 再读体"变成"先读体再验体"）。建议下一步给这个目录 `git init` 再动代码。
+⚠ **疏漏，记在这里**：`<repo>` 不是 git 仓库，改前**没有**给 v1.1.0 留备份。v1.1.0 的字节只留下哈希记录 `CEC4179E03DEB546E1002DC7FB0572F93988E3DBF86E9E8C7DE2ACFF1992B938`。**要退回 v1.1.0 的鉴权语义**：把 handler 那一行条件删成只保留 Bearer 比较即可（其余重构是等价的，只是把"先验 token 再读体"变成"先读体再验体"）。建议下一步给这个目录 `git init` 再动代码。
 
 **本轮我自己跑出来的验证**：
 - `node .bridge-test/harness.mjs` → **40 项全 ok，`ALL CHECKS PASSED`，exit=0**（用的 DSH 自带 node v24.21.0）；跑前先校验 `.bridge-test/index.js` 与插件 `index.js` **SHA256 逐字节相同**。
-- `python tests/bundle_check.py E:\MC\1\dsh-onebot-bridge` → `RESULT: OK`，显示 `version: 1.2.0`、`patch ok`。
+- `python tests/bundle_check.py <repo>\dsh-onebot-bridge` → `RESULT: OK`，显示 `version: 1.2.0`、`patch ok`。
 - **当前运行中的 Harness 进程**探针：`GET http://127.0.0.1:50588/onebot` → **405**（路由在）；`POST`（无 auth、空体/`{}`）→ **503**（`ONEBOT_TOKEN` 不在该进程环境里）。故意没发 `post_type:"message"`，免得凭空白拉起 agent 会话。
 
 ---
@@ -206,7 +210,7 @@ LLBot HTTP 上报 --X-Signature--> qq_relay(127.0.0.1:3200/onebot) --> 本地 St
 
 ✅ **下载与校验**：源＝官方仓库 `releases/latest` → **v9.0.13**（published 2026-12-09），资产 `LuckyLillia-Desktop-win-x64.zip` 25,578,474 B。GitHub 报告 `digest=sha256:5cc2715badf9c52a7fa1494c64c453a7fe9e4e5e5d181a7e471d3b42e243b29d`，下载后本地 `Get-FileHash` **完全一致**，校验通过才解压。下载必须用 `curl.exe`（Schannel）：PowerShell 的 .NET 栈对 `objects.githubusercontent.com`（release 302 的目标）TLS 直接断，但 `api.github.com` 通。
 ⚠ `LuckyLillia.exe` 的 **Authenticode = NotSigned**（官方就这么发布）。核对证明的是"与 GitHub 上那个资产一致"，不是"作者签名可信"。
-解压到 `vendor/llbot`（77.1 MB；最初装在 `E:\MC\llbot`，09:2x 已迁入项目目录并重启验证）；`bin/llbot/package.json` = `llonebot-dist@9.0.13`（author `linyuchen`）。**Desktop 的 Electron 壳没用也没启动**（本机无 WebView2），改跑 headless：`node E:\MC\llbot\bin\llbot\llbot.js --no-manager --webui-port 3080`，node 用 `E:\MC\环境\node\node-v22.20.0-win-x64\node.exe`。插件市场首次启动自动装：`@luckylillia-dev/plugin-nt-protocol@1.1.9`、`@luckylillia-dev/plugin-onebot11@1.2.0`（落 `bin/llbot/data/plugins/`）。
+解压到 `vendor/llbot`（77.1 MB；最初装在 `<old-gateway-checkout>`，09:2x 已迁入项目目录并重启验证）；`bin/llbot/package.json` = `llonebot-dist@9.0.13`（author `linyuchen`）。**Desktop 的 Electron 壳没用也没启动**（本机无 WebView2），改跑 headless：`node <old-gateway-checkout>\bin\llbot\llbot.js --no-manager --webui-port 3080`，node 用 `<toolchain>\node\node-v22.20.0-win-x64\node.exe`。插件市场首次启动自动装：`@luckylillia-dev/plugin-nt-protocol@1.1.9`、`@luckylillia-dev/plugin-onebot11@1.2.0`（落 `bin/llbot/data/plugins/`）。
 
 ✅ **配置已打通**（token 全程不回显）：工具 `scripts/set-ob11-token.mjs` 从 `$DSH_HOME/.env` 读 `ONEBOT_TOKEN`（32 字符）写进 `bin/llbot/data/instances/default/plugins.json` 的两条 onebot11 连接：`http` → 127.0.0.1:3000，`http-post` → `http://127.0.0.1:3200/onebot`。
 
@@ -219,7 +223,7 @@ LLBot HTTP 上报 --X-Signature--> qq_relay(127.0.0.1:3200/onebot) --> 本地 St
 🔎 **本轮修掉的真 bug**：OneBot 11 的文本段是 `{type:"text",data:{text:"…"}}`，而 relay 与 bridge 原来都按 `part.text` 取值 ⇒ 接上真网关会**静默丢掉每一条文本消息**（我此前的 mock 沿用了错误形状所以没暴露）。两处都改成 `part.data?.text ?? part.text`；bridge 升 **v1.2.1**，harness 现 **43 项全绿**。
 
 🧠 **内存红线（别再试探）**：`strata` 常驻 **48.3 GB**、显存 30.9/32.6 GB，空闲内存只剩 2.7–3.4 GB。headless LLBot+relay 合计约 0.16 GB 是安全的；**不要启动 Desktop 的 Electron 壳，也不要同时打开官方 QQ 客户端**——那会把空闲内存吃光并把模型换页。
-管理脚本：`pwsh -File E:\MC\1\scripts\qq-stack.ps1 start|stop|status|logs`（按命令行匹配进程，绝不误伤 `strata`；直接 `&` 调用会被执行策略挡住）。
+管理脚本：`pwsh -File <repo>\scripts\qq-stack.ps1 start|stop|status|logs`（按命令行匹配进程，绝不误伤 `strata`；直接 `&` 调用会被执行策略挡住）。
 
 ⚠ **工具怪癖**：`batch_edit` 的成败报告出现过与实际相反的情况（§6 报 ok 实际未改、§7 报 FAIL 实际已改）——改完必须 grep 回读确认。
 
@@ -228,20 +232,75 @@ LLBot HTTP 上报 --X-Signature--> qq_relay(127.0.0.1:3200/onebot) --> 本地 St
 ## 6. 待办（2026-12-12 09:3x 再排：只差登录这一步）
 
 1. **拿 Auth Token**（唯一外部门槛）：注册 [auth.luckylillia.com](https://auth.luckylillia.com)（默认 `cf` 线路）或 [llbot.wumiao.wang](https://llbot.wumiao.wang)（`china` 线路）。若已不开放新用户注册 ⇒ 转官方机器人路线：LLBot 内置 `builtin:qq-official` **不需要 Auth Token**（官方 FAQ 明说），代价是要 QQ 开放平台 AppID/Secret、群聊被动回复有 5 分钟窗口，且对外协议是内置 **Satori:5600** 而不是 OneBot 11 ⇒ **relay 的 Satori 适配还没写**。
-2. **填 token 并登录小号**：浏览器开 `http://127.0.0.1:3080`（首次让你设 WebUI 登录密码）→「NTQQ 协议」页粘贴 Auth Token → 选 `native` 桥接 `C:\Program Files\Tencent\QQNT\QQ.exe`（9.9.38.55173；官方 FAQ：要先**彻底退出后台残留的 QQ 进程**，检测不到就手填 exe 路径）或 `direct` 纯协议 → 扫码登录**小号**。登录成功那一刻 3000 才会监听。
+2. **填 token 并登录小号**：浏览器开 `http://127.0.0.1:3080`（首次让你设 WebUI 登录密码）→「NTQQ 协议」页粘贴 Auth Token → 选 `native` 桥接 `<QQ 客户端 exe>`（9.9.38.55173；官方 FAQ：要先**彻底退出后台残留的 QQ 进程**，检测不到就手填 exe 路径）或 `direct` 纯协议 → 扫码登录**小号**。登录成功那一刻 3000 才会监听。
 3. **真小号往返**：`qq-stack.ps1 status` 看到 `onebot 3000: LISTEN` 后，从你的 QQ 给小号发一句话，relay 应回一句；然后把日志里 `ignored message from private:<真号>` 抄进 `qq-bot/relay.config.json` 的 `allowFrom`（现在里面还是测试号 `private:800001` / `group:900001`）。
 4. 群同理（`group:<数字>`，群与会话一一对应已测）。
-5. **git：已完成**（本轮 `git init` + 6 个提交，见 §0）。你只需要把提交身份换成自己的，再定是否 `git remote add` / 公开。**注意 README/CHANGELOG 里已经有你的绝对安装路径 `E:\MC\1` 无关信息，但 `docs/handoff.md` 含本机路径与端口，公开前考虑把它剔除或改写**（`git ls-files` 里它在）。
+5. **git：已完成**（本轮 `git init` + 6 个提交，见 §0）。你只需要把提交身份换成自己的，再定是否 `git remote add` / 公开。**注意 README/CHANGELOG 里已经有你的绝对安装路径 `<repo>` 无关信息，但 `docs/handoff.md` 含本机路径与端口，公开前考虑把它剔除或改写**（`git ls-files` 里它在）。
 6. 字幕正文需要你的 cookie：只给**文件路径**，绝不把 cookie 贴进对话（会进会话日志）。
 
 ---
 
 ## 7. 给新会话的提示词（整段复制）
 
-> 接手 `E:\MC\1` 的 QQ/B站 工具工作。先读 `docs/handoff.md`（就是这个目录的 operation log；通用手册 `docs/qq-setup.md`，实测证据 `docs/findings.md`），§2/§3/§4B/§5/§5B 的实测结论直接用，不要重新验证一遍。
+> 接手 `<repo>` 的 QQ/B站 工具工作。先读 `docs/handoff.md`（就是这个目录的 operation log；通用手册 `docs/qq-setup.md`，实测证据 `docs/findings.md`），§2/§3/§4B/§5/§5B 的实测结论直接用，不要重新验证一遍。
 > **方案已定：QQ 走 `qq-bot/qq_relay.mjs`（独立 Node 进程，直连本地 Strata `127.0.0.1:8080/v1`，不进 DSH 会话）**，原因是 DSH 系统提示词会污染聊天——污染源已定位在 profile 的 `context-editor` `systemPromptAppend`（`cordis.patch.yml:98-121`）+ DSH 默认助手人设与工具指南。relay 已实测：`node tests/relay_test.mjs` → 14 项全绿，真本地模型往返 ~0.5 秒，`reasoning_effort:"none"` 必带。
-> 网关用 **LuckyLilliaBot v9.0.13**，**已装在 `E:\MC\1\vendor\llbot`（不在 git 里）并跑 headless 模式**（下载已过 curl+SHA256 对 GitHub digest，完全一致；exe 未代码签名），`plugin-onebot11@1.2.0` 的 `http`(3000) 与 `http-post`(→ `http://127.0.0.1:3200/onebot`) 已配好，token 由 `scripts/set-ob11-token.mjs` 从 `$DSH_HOME/.env` 注入（**token 任何时候都不要打印**）。签名格式已从插件源码证实：`x-signature: sha1=<HMAC-SHA1(JSON体, token)>`，无 Authorization。**不要**碰 NapCat / SnowLuma（含 `TomyJan/SnowLuma` 等镜像）/ SnowCatQQ，全死或只剩镜像。
+> 网关用 **LuckyLilliaBot v9.0.13**，**已装在 `<repo>/vendor/llbot`（不在 git 里）并跑 headless 模式**（下载已过 curl+SHA256 对 GitHub digest，完全一致；exe 未代码签名），`plugin-onebot11@1.2.0` 的 `http`(3000) 与 `http-post`(→ `http://127.0.0.1:3200/onebot`) 已配好，token 由 `scripts/set-ob11-token.mjs` 从 `$DSH_HOME/.env` 注入（**token 任何时候都不要打印**）。签名格式已从插件源码证实：`x-signature: sha1=<HMAC-SHA1(JSON体, token)>`，无 Authorization。**不要**碰 NapCat / SnowLuma（含 `TomyJan/SnowLuma` 等镜像）/ SnowCatQQ，全死或只剩镜像。
 > **当前卡点**：LLBot 登录个人 QQ（`direct` 和 `native` 都要）需要签名服务 Auth Token（auth.luckylillia.com / llbot.wumiao.wang），这是外部账号门槛。没登录时 `onebot 3000: closed` 是正常现象。拿不到就转官方机器人路线（`builtin:qq-official`，不需 Auth Token，但要走 Satori:5600，relay 的 Satori 适配未写）。
-> `node` 不在 PATH，用 `E:\MC\环境\node\node-v22.20.0-win-x64\node.exe`（LLBot 用）或 `E:\MC\ds\...\node\bin\node.exe`（v24.21.0）。栈管理：`powershell -NoProfile -ExecutionPolicy Bypass -File E:\MC\1\qq-bot\qq-stack.ps1 status`。**内存红线**：`strata` 常驻 48.3 GB、空闲只 2.7-3.4 GB，不要启 Electron 壳、不要同时开官方 QQ 客户端，否则会把模型换页。这个目录**没有 git**，改自建代码前先备份。
+> `node` 不在 PATH，用 `<toolchain>\node\node-v22.20.0-win-x64\node.exe`（LLBot 用）或 `<dsh-install>\...\node\bin\node.exe`（v24.21.0）。栈管理：`powershell -NoProfile -ExecutionPolicy Bypass -File <repo>/scripts/qq-stack.ps1 status`。**内存红线**：`strata` 常驻 48.3 GB、空闲只 2.7-3.4 GB，不要启 Electron 壳、不要同时开官方 QQ 客户端，否则会把模型换页。这个目录**没有 git**，改自建代码前先备份。
 > 现在做三件事：① 确认我是否已经拿到并填入 Auth Token（看 `bin/llbot/data/plugin-data/@luckylillia-dev+plugin-nt-protocol/auth_token.txt` 是否存在），然后登录小号、等 `onebot 3000: LISTEN`；② 做一次**真小号往返**并把日志里的 `private:<真号>` 写进 `qq-bot/relay.config.json` 的 `allowFrom`（现在还是测试号 800001/900001）；③ relay 只处理文本段，要图片/语音先读 `qq_relay.mjs` 的 `textOf()`（注意 OneBot 11 的段是 `data.text`）再扩展。
 > 规则：不要凭记忆写第三方项目的配置或下载 URL，先取权威来源（官方文档/仓库 raw）；不要用第三方镜像下载二进制而不做哈希核对——**SnowLuma 的 release 资产现在全是镜像上传的，不要下载**；改用户 profile 前说明改了哪几行怎么回退；所有"已验证"必须是你亲自跑出来的，做不到的部分明确标未验证。
+
+---
+
+## 8. 目录重组，并把 bilibili 的 link 改指真仓库（2026-12-26 07:1x）
+
+把三个 GitHub 项目整理到 `<repo>`。定下的布局是 **`<repo>` 变成纯容器，三个仓并列**，各自保留 `.git` 和自己的 GitHub remote——没有合成 monorepo，三者的 CI 与发布流程互不相干，合并只会互相拖累：
+
+```
+<repo>\
+  qq-bridge-toolkit\   ← 本仓（原来就是 <repo> 的根）
+  bilibili-toolkit\    ← dsh-bilibili-toolkit（同步后是 1.6.6）
+  model-x-ray\         ← 独立 CLI，不是 DSH bundle，跟 profile 无关
+```
+
+✅ 搬迁后实测，**同步上游之后重测了一遍**（数字变了，见下节；`git` = `<toolchain>\git\cmd\git.exe`，`node` = `<toolchain>\node\node-v22.20.0-win-x64\node.exe`，`python` = `<toolchain>\python\python.exe`，都不在 PATH）：
+
+- 三仓 `git status` 全 clean，都在 `main`，`origin` 未变；
+- 本仓 16 个 suite 加 `.bridge-test/harness.mjs` 全绿，`count-checks.mjs` 报 **1108 across 16 suites**，与 README / README.zh-CN / DISCLAIMER / docs/quality.md 引用的数字一致；mutation **53 applied / 53 killed（100%）**；
+- bilibili 6 个 offline suite 全绿，`count-checks.py` 报 **326 tests across 6 suites**，`bundle_check.py` OK；
+- model-x-ray `xray_test.mjs` **34 checks / 125 assertions, 0 failed**。
+
+做了四件事：
+
+1. **删掉 `dsh-bilibili-toolkit/`**——本仓里那份 v1.2.0 的未跟踪旧副本。删前逐文件哈希比对，确认它没有任何独一份内容（`index.js`、两个 skill 的 `SKILL.md`/脚本、locale 与真仓库完全一致；`bili_fake_net.py`、`bili_offline_test.py` 反倒是真仓库更新）。旧副本和 `tests/bili_*.py` 那 4 个文件没有直接删，移到 `<backup-dir>\` 了，确认无误后可清掉。
+2. **profile 三条 `link:` 重指**：`@local/dsh-code-toolkit` 和 `@local/dsh-onebot-bridge` 指到 `<repo>/dsh-code-toolkit`、`<repo>/dsh-onebot-bridge`；`@local/dsh-bilibili-toolkit` 整个移除，改由 `dsh-bilibili-toolkit` link 到并列的 `<root>/bilibili-toolkit`。
+3. **profile `cordis.patch.yml` 里 `onebot-bridge` 的 `workspacePath`** 跟着改成 `<repo>/qq-bot-workspace`。回退文件：`package.json.pre-reorg-20261226-071525.bak`、`cordis.patch.yml.pre-reorg-20261226-071525.bak`（profile 目录内）。`remove_bundle` 没有清掉用户给该 row 写的 config 块，`onebotUrl: 127.0.0.1:3100` 和 `allowFrom` 都还在——这点是查了才确认的，不是假设。
+4. **修掉 bilibili 仓库一个真 bug**（细节写在它的 CHANGELOG）：`cordis.patch.yml` 插的 row 名是 `@local/dsh-bilibili-toolkit`，包名却是 `dsh-bilibili-toolkit`，npm / market / git 三条安装路由都会装上包却挂不到 row。而 `tests/bundle_check.py` 用 `manifest["name"] not in patch_text` 的**子串**判断守这件事——`dsh-bilibili-toolkit` 正好在 `@local/dsh-bilibili-toolkit` 里面，所以这条断言从来不可能失败。已改成精确比对插入的 row 名，并演示过它在旧文件上会红。
+
+⚠ **一个必须记住的 DSH 细节**：`install_bundle` 返回 `application: applied` 之后，skill 并不会立刻进 catalog。两个 bundle 插同一个 row id（`bilibili-toolkit`）时，旧的会遮蔽新的；`remove_bundle` 掉旧的之后，还要对新 bundle 做一次 `enabled: false` → `true`，profile 才重新挂载那个 row。实测只有走完这一步，六个 skill 才出现——之前 `bili-read`/`bili-post` 之外什么都不见，一度像是装失败了。
+
+### 8B. 同步上游（同日补做——第一轮我只对着本地缓存的 origin/main 说话）
+
+第一轮汇报的"ahead 1、三仓 clean"是相对**本地 `origin/main` 快照**说的，那快照早就旧了。真实差距：bilibili
+**落后 13 个提交**（1.6.1 → 1.6.6）、本仓**落后 8**（1.8.0 → 1.8.3）、model-x-ray**落后 7**。已 fetch + rebase，
+两笔提交切成 PR 分支推上去了：bilibili `fix/bundle-row-name` → **PR #34，CI 四个 job 全绿后已 squash merge**
+（远端 `main` 现在是 `393fd58`，本地已快进跟上）；本仓 `chore/sibling-layout` → **PR #32**，六个
+`build-and-test` job 仍在跑，绿了才 merge。
+
+- **SSH 连 github.com 在这台机器上不通**（`Host key verification failed`），而三条 remote 原来都是
+  `git@github.com:` 形式。已全部改成 `https://github.com/foxsave1015/<仓库名>.git`，并设
+  `git config --global credential.helper wincred`——PAT 存在 Windows 凭据管理器里（`cmdkey /list` 显示为
+  `git:https://github.com`），不落 `.git/config`、不进命令行参数。要退回 SSH：改回 remote，再
+  `cmdkey /delete:git:https://github.com` 把凭据清掉。
+- ⚠ **我自己的一次失误**：为探连通性跑了 `fetch --depth=1`，它给 bilibili 写下 `.git/shallow`，仓库当场变成
+  shallow。要是接着把这个只有一层祖先的 `FETCH_HEAD` rebase 上去，整条历史就被截掉了。已 `fetch --unshallow`
+  补回，复核过：`.git/shallow` 不存在、`rev-list --count origin/main` = 37、`a71d963` 确为 `393dcf1` 的祖先。
+- 冲突只有两仓的 CHANGELOG——我的 `[Unreleased]` 段和上游新增版本段抢同一个位置，按"Unreleased 在最上"解决；
+  README / CONTRIBUTING / `.gitignore` / 根 `package.json` / 本文件都是自动合上的。
+- 上游 1.8.3 把 `tests/llm_test.mjs` 加进了 `test` 串和 CI，本仓 suite 数 15 → 16；bilibili 测试数 299 → 326。
+  所以文档里那句 "plus 326 Python tests in the separate bilibili-toolkit" 现在才真正对得上。
+- 我修的那个 bilibili patch row 名 bug **上游到 1.6.6 依然没修**：`origin/main` 的 `cordis.patch.yml` 里还是
+  `name: '@local/dsh-bilibili-toolkit'`，`tests/bundle_check.py` 也没动过。那笔改动不是重复劳动，值得单独发 PR。
+
+代价，事先讲过的：改 profile 影响该 profile 的**所有**会话；`<repo>` 不再是任何仓库的根，历史会话里那个 working directory 现在按容器理解。
+
