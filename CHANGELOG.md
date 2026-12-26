@@ -6,24 +6,7 @@ alongside it because the two share one test suite.
 
 ## [Unreleased]
 
-### Changed
-- `docs/handoff.md` no longer carries machine-specific absolute paths: this repository is public, and that file
-  has always been tracked in it, username and drive letters included. Paths are now placeholders (`<repo>`,
-  `<root>`, `<toolchain>`, `~`) with a legend at the top of the file. Ports are left alone on purpose — they all
-  bind `127.0.0.1`, and they are part of what the measurement records actually say.
-- The checkout moved. This repository now sits in its own subdirectory of a plain workspace folder that holds
-  three sibling repositories side by side; the two profile `link:` paths and the bridge's `workspacePath` were
-  re-pointed to match. Verified after the move rather than assumed: every offline suite, the bridge harness, and
-  `count-checks.mjs` still agreeing with every quoted total.
-
-### Removed
-- `dsh-bilibili-toolkit/` — an untracked copy pinned at 1.2.0 while the real bundle was already advancing in its
-  own repository, which is how a Harness profile ended up loading skills releases behind without anyone noticing.
-  The profile links the real checkout now. `.gitignore` stops hiding that directory name on purpose: a stale copy
-  dropped back in should show up in `git status`, not be quietly ignored.
-- `dsh-bilibili-toolkit` from `workspaces` in the root `package.json`. npm did not fail on the missing
-  directory — `npm install --dry-run` just skipped it — so the entry survived as a claim that the package lives
-  in this repository when it does not.
+_None yet._
 
 ## [1.8.4] - 2026-12-26
 
@@ -54,6 +37,23 @@ alongside it because the two share one test suite.
 ### Changed
 - Docs now quote a measured 1136 checks across 17 suites (outbound 39, relay 144, telegram 182), and
   `docs/quality.md` the audited 1083 parsed checks — all re-run, none carried over from the 1.8.3 numbers.
+- `docs/handoff.md` no longer carries machine-specific absolute paths: this repository is public, and that file
+  has always been tracked in it, username and drive letters included. Paths are now placeholders (`<repo>`,
+  `<root>`, `<toolchain>`, `~`) with a legend at the top of the file. Ports are left alone on purpose — they all
+  bind `127.0.0.1`, and they are part of what the measurement records actually say.
+- The checkout moved. This repository now sits in its own subdirectory of a plain workspace folder that holds
+  three sibling repositories side by side; the two profile `link:` paths and the bridge's `workspacePath` were
+  re-pointed to match. Verified after the move rather than assumed: every offline suite, the bridge harness, and
+  `count-checks.mjs` still agreeing with every quoted total.
+
+### Removed
+- `dsh-bilibili-toolkit/` — an untracked copy pinned at 1.2.0 while the real bundle was already advancing in its
+  own repository, which is how a Harness profile ended up loading skills releases behind without anyone noticing.
+  The profile links the real checkout now. `.gitignore` stops hiding that directory name on purpose: a stale copy
+  dropped back in should show up in `git status`, not be quietly ignored.
+- `dsh-bilibili-toolkit` from `workspaces` in the root `package.json`. npm did not fail on the missing
+  directory — `npm install --dry-run` just skipped it — so the entry survived as a claim that the package lives
+  in this repository when it does not.
 
 ## [1.8.3] - 2026-12-20
 
