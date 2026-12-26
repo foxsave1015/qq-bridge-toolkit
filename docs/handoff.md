@@ -335,5 +335,5 @@ LLBot HTTP 上报 --X-Signature--> qq_relay(127.0.0.1:3200/onebot) --> 本地 St
 - 全量 `node scripts/count-checks.mjs`：**1136 checks across 17 suites**（onebot11 22、outbound 39、relay 144、telegram 182）；mutation **53 applied / 53 killed（100%）**；断言审计 **1083 parsed / 0 flagged**。
 - 文档同步：README（封面总数、状态表两处、清单两条）、README.zh-CN（总数、relay 项数）、DISCLAIMER、docs/quality.md、ROADMAP 的 Next 与 Now、docs/gateways.md 的 telegram 行、`package.json` 版本 1.8.3 → 1.8.4、CHANGELOG 新增 `[1.8.4]`。历史段落（含本节 §8B 的 1108/16）按文档开头的约定保持原样不改写。
 
-⚠ **GitHub About 还没同步**：仓库简介仍写着 `1108 offline Node checks`。`node scripts/count-checks.mjs --remote` 会把这条报出来（它直接比对服务器上的 description）。合并 1.8.4 的 PR 后改简介，改完再跑一次 `--remote` 才算完。
+✅ **GitHub About 已同步（2026-12-26）**：PR #34 合入、v1.8.4 发布后，仓库简介改为 `1136 offline Node checks`，PATCH 后回读确认，CI 的 `--remote` 步骤核对通过。排障线索：该步骤不带 token 走无认证 API，runner 共享 IP 偶发限流时会报 `--remote asked for the repository description and got none`（简介这项本身已经核对过，日志里能看到 `remote: description claims checked against 1136 checks and 53 mutants`）。这不是仓库缺陷，`rerun-failed-jobs` 即绿——本轮 PR #34 与 main 上各抖一次，重跑后六个 job 全绿。
 
