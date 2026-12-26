@@ -109,6 +109,14 @@ jobs:
           # Both adapters run against injected transports. Neither has round-tripped to a real Bot API or
           # a real Satori server from this repository: treat the assertions as contract evidence only.
 
+      - name: Skill-provider bundle suite (offline, imports the bundle directly)
+        shell: bash
+        run: node tests/provider_test.mjs dsh-code-toolkit
+        # provider_test.mjs takes a bundle directory and asserts discovery, loading, frontmatter stripping,
+        # and malformed-skill handling against a real bundle. It imports the bundle's index.js, which pulls
+        # only node: builtins - so it needs no peer install. It is not in the counted suites because it
+        # prints per-candidate diagnostics, not ok lines; the honest assertion is exit 0 plus the defect probe.
+
       - name: Encoding contract (no stray BOMs)
         shell: bash
         run: python scripts/check-encoding.py .

@@ -22,9 +22,12 @@ function suites () {
   return found.sort()
 }
 
-// provider_test.mjs is deliberately excluded here and is not run by CI either: it imports a bundle's
-// index.js, which resolves @deepseek-ai/cordis from node_modules, and no CI job installs those peers.
-// Listing it as measured would be a fabricated number; the honest state is "exists, not executed".
+// provider_test.mjs is not counted here: it takes a bundle directory as an argument and prints per-candidate
+// diagnostics rather than ok lines, so it has no check total to fold into the repository count. Its honest
+// home is a dedicated CI step (it imports the bundle's index.js, which pulls only node: builtins, so no peer
+// install is needed - an earlier note here claimed CI could not run it and that was wrong). Because this
+// script cannot count it, the only thing it can still guarantee is that the CI step exists: ciRunsNotRun below
+// fails if the wiring is ever removed, so the suite never silently drifts back to "exists, unwired".
 const NOT_RUN = ['tests/provider_test.mjs']
 
 // Every test file on disk must be run by CI. A suite that exists, passes locally and is never executed in the
@@ -122,7 +125,15 @@ if (skipped.length) {
   console.log('\nquoted numbers left unchecked (too small to be a repository total):')
   for (const entry of skipped) console.log('  - ' + entry)
 }
-if (NOT_RUN.length) console.log(`\nnot executed by this script or CI: ${NOT_RUN.join(', ')}`)
+if (NOT_RUN.length) {
+  // Not counted above, but the CI wiring is still enforced here: the whole reason provider_test.mjs was a
+  // gap is that it existed and passed locally while no pipeline step ran it. Exempting it from the count is
+  // fine; letting it drift back to unwired is not.
+  for (const suite of NOT_RUN) {
+    if (!ciRunsSuite(suite)) problems.push(`${suite} is left out of the counted total on purpose, but no CI step runs it either — the suite is unwired again`)
+  }
+  console.log(`\ncounted separately (own CI step, not folded into the total): ${NOT_RUN.join(', ')}`)
+}
 
 // A mutation table is a test asset and drifts from the code it attacks: the script reports stale patterns
 // separately. The kill-rate sentence in docs/quality.md is checked the same way as the totals: it must match
