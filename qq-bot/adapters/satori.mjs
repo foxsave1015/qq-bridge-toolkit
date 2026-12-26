@@ -22,6 +22,8 @@ export const SATORI_CAPABILITIES = {
   editMessage: false,
   typingIndicator: false,
   proactive: true,
+  // QQ's built-in face palette has no counterpart in the official-bot surface this adapter speaks.
+  builtInFaces: false,
 }
 
 const OP = { EVENT: 0, PONG: 2, IDENTIFY: 3, READY: 4 }
@@ -52,6 +54,7 @@ export function toElements (parts, { onRefused = () => {} } = {}) {
         break
       case 'mention': out.push({ type: 'at', data: { id: asId(part.id) } }); break
       case 'quote': onRefused(new Error('satori: quoting is not declared as supported by this adapter')); break
+      case 'face': onRefused(new Error('satori: built-in QQ faces do not exist on this platform')); break
       default: onRefused(new Error(`satori: unsupported part kind ${part.kind}`))
     }
   }

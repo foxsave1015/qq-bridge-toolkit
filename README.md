@@ -6,7 +6,7 @@
 >
 > Automating a personal QQ account violates Tencent's terms of service and can get the account restricted or
 > permanently banned. Three gateways in this ecosystem were shut down or archived in 2026, one after a legal
-> letter. This code is substantially **AI-assisted**; its claims are backed by 1108 reproducible offline
+> letter. This code is substantially **AI-assisted**; its claims are backed by 1136 reproducible offline
 > checks and mutation testing rather than by being finished software. Use a throwaway account, read
 > **[DISCLAIMER.md](DISCLAIMER.md)** first, and do not run this if that risk is not yours to take.
 
@@ -20,9 +20,9 @@ Everything here is local-first: the model endpoint, the transcripts, and the tok
 
 | Piece | State |
 |---|---|
-| `qq-bot/qq_relay.mjs` — DSH-free relay | working; 1108 offline Node checks across 16 suites in this repository, plus 326 Python tests in the separate [bilibili-toolkit](https://github.com/foxsave1015/bilibili-toolkit) — and at start-up it verifies `llm.model` against the endpoint's `/models` catalogue (`modelProbe`, default on), because probing the local engine found that an unknown model returns HTTP 200 with a fabricated answer. On the Anthropic Messages route (`llm.api: "anthropic"`, DeepSeek's account channel) the probe is skipped: that listing rejects the account token, so probing it would only log a false warning |
-| rich replies (image / sticker / quote / mention / voice / video / file) | works; confined by a media-root whitelist, 36 parser checks |
-| platform adapter layer | works; `qq-bot/core/bus.mjs` defines the contract and enforces declared capabilities. `config.platform` selects the adapter — onebot11 (QQ webhook), satori (QQ official bot, WebSocket), telegram (webhook **or** long-poll, which the relay now drives on an interval and can stop). An unknown platform name is a start-up error that lists the valid ones. Telegram has 181 offline checks; it has **never round-tripped to the real Bot API** here, so those are contract evidence, not service evidence |
+| `qq-bot/qq_relay.mjs` — DSH-free relay | working; 1136 offline Node checks across 17 suites in this repository, plus 326 Python tests in the separate [bilibili-toolkit](https://github.com/foxsave1015/bilibili-toolkit) — and at start-up it verifies `llm.model` against the endpoint's `/models` catalogue (`modelProbe`, default on), because probing the local engine found that an unknown model returns HTTP 200 with a fabricated answer. On the Anthropic Messages route (`llm.api: "anthropic"`, DeepSeek's account channel) the probe is skipped: that listing rejects the account token, so probing it would only log a false warning |
+| rich replies (image / sticker / quote / mention / voice / video / file / face) | works; confined by a media-root whitelist, 39 parser checks |
+| platform adapter layer | works; `qq-bot/core/bus.mjs` defines the contract and enforces declared capabilities. `config.platform` selects the adapter — onebot11 (QQ webhook), satori (QQ official bot, WebSocket), telegram (webhook **or** long-poll, which the relay now drives on an interval and can stop). An unknown platform name is a start-up error that lists the valid ones. Telegram has 182 offline checks; it has **never round-tripped to the real Bot API** here, so those are contract evidence, not service evidence |
 | per-chat personas, model routing, long-term memory, scheduler | implemented, covered offline, and **called by the relay** (personas 64, routes 44, memory 115, schedule 174); every message the relay answers runs through the wake gate and the limiter |
 | vision (image understanding) and ASR | **opt-in, and wired into the reply path** (`vision.enabled`, `speech.enabled`): an inbound image becomes `[image: …]` and a voice message becomes `[voice transcript: …]` **as user content**, before the chat model sees them. A down or unconfigured provider costs the caption, never the answer, and nothing is invented in its place (media 73, speech 67, and 14 wiring checks in `tests/relay_test.mjs`). No hosted vision or ASR provider has been called from this repository, so those integrations stay unverified. |
 | Satori adapter (official-bot route) | wired: `"platform": "satori"` selects it, inbound events arrive over the adapter's own WebSocket stream through the same pipeline (allowlist, wake gate, limiter, debouncer), and the HTTP route answers **501 with a reason** instead of a misleading 401. 32 offline checks plus ingest assertions in `tests/relay_test.mjs`. **Never spoken to a real Satori server** from here. |
@@ -181,10 +181,12 @@ code, and four shipped bugs — read it before trusting any green badge here.
 node .bridge-test/harness.mjs     # 56 checks: auth both ways, size cap, allowlist, session per chat,
                                   # busy queue, reply shape, truncation, data.text segments,
                                   # silent error turns, unset-preset warning
-node tests/outbound_test.mjs      # 36 checks: segment parsing, media-root confinement, traversal, urls
+node tests/outbound_test.mjs      # 39 checks: segment parsing, media-root confinement, traversal, urls
+node tests/onebot11_test.mjs      # 22 checks: declared capabilities, every part kind mapped or refused loudly,
+                                  # face ids that must be integers or nothing goes out
 node tests/policy_test.mjs        # 53 checks: wake decisions, dedupe, listen windows, debouncing,
                                   # rate limits and cooldowns, webhook signature forms
-node tests/relay_test.mjs         # 142 checks: guards, wake policy, dedupe, self-echo, /listen, pairing
+node tests/relay_test.mjs         # 144 checks: guards, wake policy, dedupe, self-echo, /listen, pairing
                                   # codes, chunk splitting, usage counters — all offline
 python tests/bundle_check.py dsh-onebot-bridge
 

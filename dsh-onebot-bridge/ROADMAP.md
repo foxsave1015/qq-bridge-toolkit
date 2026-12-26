@@ -2,7 +2,11 @@
 
 ## Now
 
-v1.8.3 ships. The 1.8.x tail was all the same kind of thing — fixes for what the mocks
+v1.8.4 ships, and this plugin is not what changed: the relay's outbound mapping had been dropping the
+`[face: …]` directive, and the capability note promised directives the active adapter would refuse. The
+bridge bundle, its manifest and its peers are untouched at 1.2.3.
+
+Before that, v1.8.3. The 1.8.x tail was all the same kind of thing — fixes for what the mocks
 could not see. peerDependencies had rotted past the host that actually loads here;
 count-checks was auditing the total test count but not the assertion figure quality.md
 quotes; and the relay learned Anthropic's Messages wire so it can ride DeepSeek's

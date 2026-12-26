@@ -2,7 +2,13 @@
 
 ## Now
 
-v1.8.3 shipped, and the repository moved: it is no longer the root of its parent folder but a sibling of
+v1.8.4 shipped: the `[face: …]` directive had been vanishing between the parser and the wire, and the
+capability note promised directives (a built-in face, a quote) on platforms whose adapter would drop them.
+The note now describes the adapter actually in use, gated on the same `builtInFaces` / `quote` claims
+`fitToCapabilities` enforces, and a new `tests/onebot11_test.mjs` asserts every part kind is either mapped
+or refused by name.
+
+Before that, v1.8.3, and the repository moved: it is no longer the root of its parent folder but a sibling of
 `bilibili-toolkit` and `model-x-ray`, each with its own remote and CI. That move exposed the thing this
 project kept pretending wasn't happening — a stale untracked copy of the Bilibili bundle sitting inside
 this tree, linked by the Harness profile, so a session loaded skills several releases behind while nothing
@@ -11,7 +17,8 @@ in the repository said so. The copy is gone and the profile links the real check
 The 1.8.x tail is one theme: fixes for what the mocks cannot see. peerDependencies rotted past the host
 that actually loads here; `count-checks` audited the total but not the assertion figure `docs/quality.md`
 quotes; the relay learned Anthropic's Messages wire so it can ride DeepSeek's account channel, where a
-plain Bearer key answers 401.
+plain Bearer key answers 401; and a face segment that the parser accepted and the adapter threw away sat
+unnoticed until a suite was written specifically to catch it.
 
 One consequence is stated rather than hidden: `@local/dsh-onebot-bridge` at 1.2.3 declares
 `dsh-brand`/`dsh-llm` `0.3.0-rc.4` and cordis `~4.2.1`, and a host at `0.2.2-rc.5` with cordis `4.1.0`
@@ -24,7 +31,7 @@ be a lie with a stack trace behind it.
 
 1. **One live turn, end to end.** Still the only real gap, and still gated on one external thing: a
    signing-service Auth Token for a personal QQ login. Everything up to that line has been executed and
-   measured (1108 offline checks across 16 suites). A NapCat shell and a SnowLuma v2.1.1 runtime are staged
+   measured (1136 offline checks across 17 suites). A NapCat shell and a SnowLuma v2.1.1 runtime are staged
    on the operator's machine; the plumbing needs only their OneBot HTTP server plus one shared webhook
    token, which is exactly what `tokenEnv` already does. What remains unproven is the account and live
    risk control, not the code. `scripts/check-sign-token.mjs` tells you whether a token you obtained works.

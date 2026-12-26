@@ -201,6 +201,7 @@ export function segmentsToParts (segments) {
       case 'record': return { kind: 'voice', file: segment.data?.file, url: segment.data?.url }
       case 'video': return { kind: 'video', file: segment.data?.file, url: segment.data?.url }
       case 'file': return { kind: 'file', file: segment.data?.file, url: segment.data?.url, name: segment.data?.name }
+      case 'face': return { kind: 'face', id: Number(segment.data?.id) }
       default: return { kind: 'text', text: '' }
     }
   }).filter(part => part.kind !== 'text' || part.text)
@@ -433,8 +434,18 @@ export function createRelay ({ config = loadConfig(), token = readToken(config),
     }
   } catch { /* loadConfig already reports a malformed endpoint */ }
 
-  const capabilityNote = config.capabilityNote && (library.size || config.mediaRoots.length || config.allowImageUrls)
-    ? formatCapabilityNote({ library, allowUrls: config.allowImageUrls, mediaRoots: config.mediaRoots })
+  // The vocabulary note must describe the platform actually in use, not the OneBot 11 ideal: a directive
+  // the adapter will refuse should never be offered to the model.
+  const adapterCaps = activeAdapter.capabilities ?? {}
+  const capabilityNote = config.capabilityNote
+    && (library.size || config.mediaRoots.length || config.allowImageUrls || adapterCaps.builtInFaces)
+    ? formatCapabilityNote({
+      library,
+      allowUrls: config.allowImageUrls,
+      mediaRoots: config.mediaRoots,
+      faces: !!adapterCaps.builtInFaces,
+      quotes: !!adapterCaps.quote,
+    })
     : ''
 
   async function outbound (inbound, segments) {

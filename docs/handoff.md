@@ -304,3 +304,36 @@ LLBot HTTP 上报 --X-Signature--> qq_relay(127.0.0.1:3200/onebot) --> 本地 St
 
 代价，事先讲过的：改 profile 影响该 profile 的**所有**会话；`<repo>` 不再是任何仓库的根，历史会话里那个 working directory 现在按容器理解。
 
+---
+
+## 9. 接手另一台机器，收尾 face 链路（2026-12-26 晚间，操作机换了）
+
+本轮是在**另一台机器**上接手（`C:\Users\<user>\Desktop\1` 这个容器目录，不是 `<root>\1`；`git`/`node` 这次都在 PATH 上，用系统的 `C:\Program Files\Git` 与 `C:\Program Files\nodejs`，上面那些 `<toolchain>` 绝对路径在这台机器上不存在）。E 盘也没有——§8 那套便携工具链没有跟过来。
+
+### 9A. 接手时的状态
+
+- 令牌身份核验过：`foxsave1015`（id 368109861，主邮箱已验证）。四仓 `main` 与远端**完全对齐**，ahead/behind 全 0，`.git/shallow` 都不存在（§8B 那条教训起效了）。
+- 远端没有开着的 PR，四个仓库 `main` 最近一次 CI 都是 success；`qq-bridge-toolkit` 有一条 `chore/sibling-layout` 的 failure 记录，同名分支 10 分钟后重跑已绿。
+- **唯一在途**的是本仓 12 个未提交改动 + 一个新文件 `tests/onebot11_test.mjs`——上一轮写到一半：face 链路修好了，测试也写了，但没跑过。
+
+### 9B. 这批改动是什么
+
+`[face: <id>]` 在出口整条链上消失：`outbound.mjs` 能解析，能力说明还把它承诺给模型，而 `toSegments()` 根本没有 `case 'face'`，于是 `default: break` 把它静默丢掉。修法是把能力说清楚而不是只补一个 case：
+
+- `core/bus.mjs` 的 `CAPABILITIES` 加 `builtInFaces`，`PART_KINDS` 加 `face`，`fitToCapabilities` 对不声明 `builtInFaces` 的适配器直接拒收 face 分片。
+- onebot11 声明 `true`（网关的 outbound switch 接受 `face`，`scripts/probe-gateway-actions.mjs` 是证据）；satori 与 telegram 声明 `false`——那两个面上没有任何字段能渲染 QQ 表情。
+- `formatCapabilityNote` 的 `[face: …]` 与 `[reply]` 两行改成按适配器声明给：satori 声明 `quote:false`，原来却照样把 `[reply]` 承诺给模型。`qq_relay.mjs` 现在用 `activeAdapter.capabilities` 构造这份说明。
+- face id 必须是非负整数，否则什么都不发（发 `NaN` 就是段落在网关变成 nothing 的方式）。`default: break` 全部换成点名报错的拒收。
+
+### 9C. 我补的两处
+
+1. `toSegments()` 的 `file` 分支不带文件名。测试断言要 `{ file, name }`，适配器只给了 `{ file }`。**我选择改代码不是改断言**：网关给接收方看的是文件标签，`outbound.mjs` 在解析阶段本来就推导了 basename，适配器是最后一个还在丢它的地方。
+2. `tests/relay_test.mjs` 新增 4b（face 全链路往返）后，后面三个用例的出站序号没顺延：`sent[3]` 应是 `sent[2]`、群聊 `sent[2]` 应是 `sent[3]`、历史轮数 6 应是 8。这是上一轮没跑测试的直接后果——**多一轮对话就会挪动所有下游下标**，这个套件里还有 8 处 `settle(sent.length + 1)` 的相对写法，只有这三处用了绝对下标。
+
+### 9D. 实测数字（本机重跑，不是继承 §8B 那组）
+
+- 全量 `node scripts/count-checks.mjs`：**1136 checks across 17 suites**（onebot11 22、outbound 39、relay 144、telegram 182）；mutation **53 applied / 53 killed（100%）**；断言审计 **1083 parsed / 0 flagged**。
+- 文档同步：README（封面总数、状态表两处、清单两条）、README.zh-CN（总数、relay 项数）、DISCLAIMER、docs/quality.md、ROADMAP 的 Next 与 Now、docs/gateways.md 的 telegram 行、`package.json` 版本 1.8.3 → 1.8.4、CHANGELOG 新增 `[1.8.4]`。历史段落（含本节 §8B 的 1108/16）按文档开头的约定保持原样不改写。
+
+⚠ **GitHub About 还没同步**：仓库简介仍写着 `1108 offline Node checks`。`node scripts/count-checks.mjs --remote` 会把这条报出来（它直接比对服务器上的 description）。合并 1.8.4 的 PR 后改简介，改完再跑一次 `--remote` 才算完。
+

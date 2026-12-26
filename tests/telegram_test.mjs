@@ -325,6 +325,7 @@ const partsOfKind = {
   image: { kind: 'image', url: 'https://example.com/a.png' }, voice: { kind: 'voice', url: 'https://example.com/v.ogg' },
   video: { kind: 'video', url: 'https://example.com/v.mp4' }, file: { kind: 'file', url: 'https://example.com/f.pdf' },
   sticker: { kind: 'sticker', url: 'https://example.com/s.png' },
+  face: { kind: 'face', id: 178 },
 }
 const everyKind = adapterOf({})
 const delta = new Map()
@@ -334,7 +335,17 @@ for (const kind of PART_KINDS) {
   await everyKind.adapter.send({ chat: { id: '555' } }, [partsOfKind[kind]])
   delta.set(kind, { calls: everyKind.calls.length - before, notes: everyKind.logger.lines.length - warned })
 }
-check('every part kind maps to exactly one request, quote decorates instead', PART_KINDS.every(kind => delta.get(kind).calls === (kind === 'quote' ? 0 : 1)), JSON.stringify([...delta]))
+// quote decorates an existing request instead of making one; face has no Telegram counterpart at all, so the
+// contract it must satisfy is a loud refusal, not a send. Silent dropping is what this check exists to catch,
+// and face was the kind that would have slipped through it.
+check('every part kind maps to exactly one request; quote decorates, face is refused with a reason',
+  PART_KINDS.every(kind => {
+    const d = delta.get(kind)
+    if (kind === 'quote') return d.calls === 0
+    if (kind === 'face') return d.calls === 0 && d.notes >= 1
+    return d.calls === 1
+  }), JSON.stringify([...delta]))
+check('the face refusal names the kind', everyKind.logger.lines.some(line => line.includes('face')), JSON.stringify(everyKind.logger.lines.slice(-4)))
 const bogus = adapterOf({})
 await bogus.adapter.send({ chat: { id: '555' } }, [{ kind: 'json_card', url: 'https://example.com/x' }])
 check('an out-of-vocabulary kind is refused with a warning, not silently', bogus.calls.length === 0 && bogus.logger.lines.some(line => line.includes('json_card')), JSON.stringify(bogus.logger.lines))
@@ -365,7 +376,16 @@ const typingError = await catchOf(() => noTyping.adapter.setTyping({ chat: { id:
 check('typingIndicator:false throws rather than calling sendChatAction', /typingIndicator is not declared/.test(typingError?.message ?? ''), typingError?.message)
 check('typingIndicator:false makes no request at all', noTyping.calls.length === 0)
 check('fitToCapabilities agrees with the declared list', fitToCapabilities(noLocal.adapter, mix).length === 3 && fitToCapabilities(adapter, mix).length === 4, `${fitToCapabilities(noLocal.adapter, mix).length} vs 3`)
-check('fitToCapabilities on the real adapter refuses nothing', fitToCapabilities(adapter, PART_KINDS.map(kind => partsOfKind[kind])).length === PART_KINDS.length)
+// The real adapter declares builtInFaces:false, so face is the one vocabulary item it must refuse - and it
+// must refuse it by name. "refuses nothing" was true before face existed; keeping that assertion would have
+// meant pretending the capability list does not mean anything.
+const tgParts = PART_KINDS.map(kind => partsOfKind[kind])
+const tgRefused = []
+const tgKept = fitToCapabilities(adapter, tgParts, { onRefused: error => tgRefused.push(String(error.message)) })
+check('fitToCapabilities on the real adapter keeps all it declares and refuses only face, naming it',
+  tgKept.length === PART_KINDS.length - 1 && !tgKept.some(part => part.kind === 'face')
+  && tgRefused.some(message => message.includes('built-in QQ faces')),
+  `kept ${tgKept.length}/${PART_KINDS.length}, refused: ${JSON.stringify(tgRefused)}`)
 
 console.log('\n7) long polling')
 const polled = adapterOf({ respond: method => (method === 'getUpdates' ? { ok: true, result: [{ update_id: 20, message: privateText.message }, { update_id: 21, message: groupText.message }] } : undefined) })

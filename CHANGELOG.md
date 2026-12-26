@@ -25,6 +25,36 @@ alongside it because the two share one test suite.
   directory — `npm install --dry-run` just skipped it — so the entry survived as a claim that the package lives
   in this repository when it does not.
 
+## [1.8.4] - 2026-12-26
+
+### Fixed
+- **`[face: <id>]` no longer disappears on the way out.** `outbound.mjs` parsed the directive, the capability
+  note promised it to the model, and `toSegments()` had no `case 'face'` — so `default: break` dropped the
+  segment in silence and the reply went out without the face. The mapping is now there, and a face id must be
+  a non-negative integer: sending `NaN` is how a segment reaches the gateway as nothing.
+- **A `file` part with no explicit name now carries the path's basename.** The gateway shows the receiver a
+  file label; dropping the label meant a bare path on the wire (`outbound.mjs` already derives the name at
+  parse time, so the adapter was the last place still losing it).
+- **An unmapped part kind is reported, not swallowed.** Every `default: break` in the outbound mapping became
+  a refusal with the kind named, so a vocabulary gap shows up in the log instead of as a missing segment.
+- `tests/relay_test.mjs` gained the round trip that was missing (a face directive through webhook → policy →
+  adapter → fake gateway), and the assertions that follow it were re-indexed for the extra turn.
+
+### Added
+- **`builtInFaces` is a declared capability, and the capability note now describes the platform in use.**
+  `core/bus.mjs` documents the key, `fitToCapabilities` refuses a `face` part on any adapter that does not
+  claim it, and `formatCapabilityNote` only lists `[face: …]` / `[reply]` when the active adapter can carry
+  them. Satori and Telegram declare `false` — no field on either surface renders a QQ face — so the model is
+  no longer offered a directive the wire will drop. `qq-bot/qq_relay.mjs` builds the note from
+  `activeAdapter.capabilities` rather than from the OneBot 11 ideal.
+- **`tests/onebot11_test.mjs`** (22 checks): declared capabilities, every part kind the core speaks either
+  mapped or refused by name, and the non-integer face ids that must produce nothing at all. Wired into
+  `npm test` and CI; `count-checks.mjs` now measures 17 suites.
+
+### Changed
+- Docs now quote a measured 1136 checks across 17 suites (outbound 39, relay 144, telegram 182), and
+  `docs/quality.md` the audited 1083 parsed checks — all re-run, none carried over from the 1.8.3 numbers.
+
 ## [1.8.3] - 2026-12-20
 
 ### Added

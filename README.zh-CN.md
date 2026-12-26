@@ -19,7 +19,7 @@ QQ 账号  <->  任意 OneBot 11 网关  <->  qq-bot/qq_relay.mjs  <->  OpenAI �
 
 | 部件 | 状态 |
 |---|---|
-| `qq-bot/qq_relay.mjs` — 不依赖 Harness 的 relay | 可用；本仓库 16 个套件共 **1108 项离线检查**（脚本化模型服务 + 模拟网关），另有变异测试与断言强度审计；真号经 DeepSeek 账号渠道实测一次往返 796 ms |
+| `qq-bot/qq_relay.mjs` — 不依赖 Harness 的 relay | 可用；本仓库 17 个套件共 **1136 项离线检查**（脚本化模型服务 + 模拟网关），另有变异测试与断言强度审计；真号经 DeepSeek 账号渠道实测一次往返 796 ms |
 | `dsh-onebot-bridge/` — Harness 插件 | 可用；`.bridge-test/harness.mjs` **56 项全过**，路由在运行中的 Harness 上确认过 |
 | 网关接线（LuckyLilliaBot v9.0.13） | 已安装并配置；事件签名是对照网关自己的源码验证的 |
 | **真实 QQ 账号的端到端** | **已实测一次**（2026-12-20，本机）：已登录的真号经本机安装的网关走 relay 到 DeepSeek 账号渠道再发回，私聊往返实测 796 ms。签名服务路线仍未走通——LuckyLilliaBot 登录个人 QQ 要的 Auth Token 是外部账号；这次用的是本机已有的另一款网关安装，上游已停更，能用但不保证明天还能用 |
@@ -150,7 +150,7 @@ node scripts/set-ob11-token.mjs
 
 ```sh
 node .bridge-test/harness.mjs    # 56 项：两种鉴权、体积上限、白名单、按会话分桶、忙队列、回复形状、截断、data.text 段、错误回合短告警、未设预设的启动提醒
-node tests/relay_test.mjs        # 142 项：同样的护栏，外加脚本化模型服务下的完整往返与重试策略
+node tests/relay_test.mjs        # 144 项：同样的护栏，外加脚本化模型服务下的完整往返与重试策略
 node tests/relay_test.mjs --real # 额外对配置的 real model 做一次真实中文往返（需要能连上的端点）
 node tests/relay_handshake.mjs   # 向正在运行的 relay 投递一个真实签名的 OneBot 11 事件
 python tests/bundle_check.py dsh-onebot-bridge

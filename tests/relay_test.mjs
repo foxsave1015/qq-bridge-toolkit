@@ -142,21 +142,30 @@ check('text kept alongside segments', textsOf(rich?.message).includes('看图'),
 check('path outside mediaRoots refused and logged', warnLog.slice(before).some(line => line.includes('refused directives') && line.includes('outside mediaRoots')), warnLog.slice(before).join(' | '))
 check('refused path did not reach the gateway', !String(JSON.stringify(rich?.message)).includes('system32'), JSON.stringify(rich?.message))
 
+console.log('\n4b) a built-in face survives the whole chain (this is where it used to vanish)')
+replies = [{ text: '[face: 178] 收到' }]
+await report(event('发个内置表情', { message_id: 5560 }))
+await settle(3)
+const faceMsg = sent[2]
+check('face reached the gateway as a face segment',
+  faceMsg?.message?.some(s => s.type === 'face' && s.data?.id === 178), JSON.stringify(faceMsg?.message))
+check('the text still travels with it', textsOf(faceMsg?.message).includes('收到'), textsOf(faceMsg?.message))
+
 console.log('\n5) group chats: an @ wakes and auto-quotes')
 replies = [{ text: '收到' }]
 await report({ post_type: 'message', message_type: 'group', group_id: 222, user_id: 111, message_id: 900, message: [{ type: 'at', data: { qq: '800000' } }, { type: 'text', data: { text: '群里问' } }] })
-await settle(3)
-const groupReply = sent[2]
+await settle(4)
+const groupReply = sent[3]
 check('group reply targets group_id as a number', groupReply?.group_id === 222 && groupReply?.user_id === undefined, JSON.stringify(groupReply))
 check('quote prepended without being asked', groupReply?.message?.[0]?.type === 'reply' && groupReply.message[0].data.id === '900', typesOf(groupReply?.message))
 
 console.log('\n6) transcript persists across turns')
 replies = [{ text: '第二答' }]
 await report(event('第二个问题', { message_id: 6001 }))
-await settle(4)
+await settle(5)
 const lastCall = llmCalls.at(-1)
 const thirdTurn = llmCalls.at(-1)
-check('history carries every prior private turn', thirdTurn?.messages?.length === 6, `messages=${thirdTurn?.messages?.length}`)
+check('history carries every prior private turn', thirdTurn?.messages?.length === 8, `messages=${thirdTurn?.messages?.length}`)
 check('previous answer is in context', lastCall?.messages?.some(m => m.role === 'assistant'), JSON.stringify(lastCall?.messages?.map(m => m.role)))
 check('transcript file written with a sanitized name', existsSync(path.join(config.historyDir, 'private_111.json')))
 
