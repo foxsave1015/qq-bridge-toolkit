@@ -283,10 +283,15 @@ LLBot HTTP 上报 --X-Signature--> qq_relay(127.0.0.1:3200/onebot) --> 本地 St
 
 第一轮汇报的"ahead 1、三仓 clean"是相对**本地 `origin/main` 快照**说的，那快照早就旧了。真实差距：bilibili
 **落后 13 个提交**（1.6.1 → 1.6.6）、本仓**落后 8**（1.8.0 → 1.8.3）、model-x-ray**落后 7**。已 fetch + rebase，
-两笔本地提交现在是 `a310b24`（bilibili）和 `75c7ae5`（本仓），各 ahead 1，**仍未 push**。
+两笔提交切成 PR 分支推上去了：bilibili `fix/bundle-row-name` → **PR #34，CI 四个 job 全绿后已 squash merge**
+（远端 `main` 现在是 `393fd58`，本地已快进跟上）；本仓 `chore/sibling-layout` → **PR #32**，六个
+`build-and-test` job 仍在跑，绿了才 merge。
 
-- **SSH 连 github.com 在这台机器上不通**（`Host key verification failed`），而三条 remote 都是 `git@github.com:`
-  形式。fetch/push 得显式走 HTTPS：`git fetch https://github.com/foxsave1015/<repo>.git 'main:refs/remotes/origin/main'`。
+- **SSH 连 github.com 在这台机器上不通**（`Host key verification failed`），而三条 remote 原来都是
+  `git@github.com:` 形式。已全部改成 `https://github.com/foxsave1015/<仓库名>.git`，并设
+  `git config --global credential.helper wincred`——PAT 存在 Windows 凭据管理器里（`cmdkey /list` 显示为
+  `git:https://github.com`），不落 `.git/config`、不进命令行参数。要退回 SSH：改回 remote，再
+  `cmdkey /delete:git:https://github.com` 把凭据清掉。
 - ⚠ **我自己的一次失误**：为探连通性跑了 `fetch --depth=1`，它给 bilibili 写下 `.git/shallow`，仓库当场变成
   shallow。要是接着把这个只有一层祖先的 `FETCH_HEAD` rebase 上去，整条历史就被截掉了。已 `fetch --unshallow`
   补回，复核过：`.git/shallow` 不存在、`rev-list --count origin/main` = 37、`a71d963` 确为 `393dcf1` 的祖先。
