@@ -7,9 +7,13 @@ alongside it because the two share one test suite.
 ## [Unreleased]
 
 ### Changed
-- The checkout moved. `E:\MC\1` is now a plain folder holding three sibling repositories and this one lives at
-  `E:\MC\1\qq-bridge-toolkit`; the two profile `link:` paths and the bridge's `workspacePath` were re-pointed to
-  match. Verified after the move rather than assumed: every offline suite, the bridge harness, and
+- `docs/handoff.md` no longer carries machine-specific absolute paths: this repository is public, and that file
+  has always been tracked in it, username and drive letters included. Paths are now placeholders (`<repo>`,
+  `<root>`, `<toolchain>`, `~`) with a legend at the top of the file. Ports are left alone on purpose — they all
+  bind `127.0.0.1`, and they are part of what the measurement records actually say.
+- The checkout moved. This repository now sits in its own subdirectory of a plain workspace folder that holds
+  three sibling repositories side by side; the two profile `link:` paths and the bridge's `workspacePath` were
+  re-pointed to match. Verified after the move rather than assumed: every offline suite, the bridge harness, and
   `count-checks.mjs` still agreeing with every quoted total.
 
 ### Removed
