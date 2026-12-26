@@ -188,25 +188,44 @@ if (process.argv.includes('--remote')) {
   const WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20 }
   const asNumber = token => (/^\d+$/.test(token) ? Number(token) : WORDS[String(token).toLowerCase()])
   let repo = null
+  let lastStatus = 0
+  let lastBody = ''
+  let fetchError = ''
   // try/catch wraps only the network read: a bug in the comparison below must not be reported as "could not
   // read the description", which is how a ReferenceError in this very block once masqueraded as a transport
   // failure and sent me looking at GitHub instead of at my own code
   try {
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+    // CI hands this step its own token (github.token: read-only, expires with the run). Six matrix jobs from
+    // shared runner IPs hit GitHub's unauthenticated rate limit, and the 403 error body carries no
+    // description field - which previously surfaced as the misleading "got none". Three attempts with backoff
+    // on retryable statuses; no-cache because a control run once read a stale description right after it was
+    // changed and the check passed a lie.
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const token = process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN ?? ''
       const response = await fetch(`https://api.github.com/repos/foxsave1015/qq-bridge-toolkit?cb=${Date.now()}`, {
-        headers: { accept: 'application/vnd.github+json', 'user-agent': 'qq-bridge-toolkit', 'cache-control': 'no-cache' },
+        headers: {
+          accept: 'application/vnd.github+json',
+          'user-agent': 'qq-bridge-toolkit',
+          'cache-control': 'no-cache',
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+        },
         signal: AbortSignal.timeout(15_000),
       })
-      repo = await response.json().catch(() => null)
-      if (String(repo?.description ?? '')) break
-      await new Promise(resolve => setTimeout(resolve, 1500))
+      lastStatus = response.status
+      lastBody = await response.text()
+      try { repo = JSON.parse(lastBody) } catch { repo = null }
+      if (response.ok && String(repo?.description ?? '')) break
+      if ([403, 429, 500, 502, 503].includes(response.status)) await new Promise(resolve => setTimeout(resolve, 3000 * (attempt + 1)))
     }
   } catch (error) {
-    problems.push(`--remote could not read the repository description: ${error.message}`)
+    fetchError = error.message
   }
-  if (repo) {
-    const description = String(repo?.description ?? '')
-    if (!description) problems.push('--remote asked for the repository description and got none')
+  const description = String(repo?.description ?? '')
+  if (!description) {
+    problems.push(fetchError
+      ? `--remote could not read the repository description: ${fetchError}`
+      : `--remote could not read the repository description (http ${lastStatus}): ${(lastBody || '').slice(0, 160)}`)
+  } else {
     for (const match of description.matchAll(/(\d+|[a-z]+)\s+offline\s+(?:Node\s+)?checks/gi)) {
       const value = asNumber(match[1])
       if (value !== total) problems.push(`the repository description claims ${match[1]} offline checks; this repository measures ${total}`)
