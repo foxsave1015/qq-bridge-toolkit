@@ -117,6 +117,16 @@ jobs:
         # only node: builtins - so it needs no peer install. It is not in the counted suites because it
         # prints per-candidate diagnostics, not ok lines; the honest assertion is exit 0 plus the defect probe.
 
+      - name: Bundle shipping check (manifest, locales, icon, patch - no browser needed)
+        shell: bash
+        run: python tests/bundle_check.py dsh-onebot-bridge
+        # CONTRIBUTING.md and both READMEs tell every contributor to run this before shipping the bundle, yet
+        # until now no CI step ever did and the count-checks scanner only looks at .mjs files, so the gap was
+        # invisible to every guard in the repository. It asserts exit 0: manifest/patch/exports/files agree,
+        # both locales carry title+description, icon.svg stays under 256 KiB with no scripts or external refs,
+        # and no stray __pycache__ would ship. Runs before the parse-check step below on purpose: that one
+        # forbids py_compile precisely because bytecode poisoning is this check's __pycache__ assertion.
+
       - name: Encoding contract (no stray BOMs)
         shell: bash
         run: python scripts/check-encoding.py .

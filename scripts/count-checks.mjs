@@ -28,7 +28,11 @@ function suites () {
 // install is needed - an earlier note here claimed CI could not run it and that was wrong). Because this
 // script cannot count it, the only thing it can still guarantee is that the CI step exists: ciRunsNotRun below
 // fails if the wiring is ever removed, so the suite never silently drifts back to "exists, unwired".
-const NOT_RUN = ['tests/provider_test.mjs']
+// bundle_check.py joins the list for the same reason in a different language: suites() above only scans
+// _test.mjs, so a .py checker was invisible to every guard here — CONTRIBUTING and both READMEs have told
+// contributors to run it since it was written, and no pipeline step did until 2026-12-27. It prints a
+// RESULT line, not ok lines, so there is no total to fold in; the enforceable promise is the CI step.
+const NOT_RUN = ['tests/provider_test.mjs', 'tests/bundle_check.py']
 
 // Every test file on disk must be run by CI. A suite that exists, passes locally and is never executed in the
 // pipeline is coverage the README promises and the build does not measure - the sibling repository lost 30 tests
